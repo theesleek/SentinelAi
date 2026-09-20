@@ -1,0 +1,6 @@
+timestamp,sender_upi,receiver_upi,amount,device_id,location,status,anomaly_score
+2026-09-20T11:00:00Z,user1@okhdfcbank,merchant@icici,250.00,DEV-MOB-9901,Delhi,SUCCESS,5.0
+2026-09-20T11:05:22Z,user1@okhdfcbank,coffee@paytm,120.50,DEV-MOB-9901,Delhi,SUCCESS,8.0
+2026-09-20T11:45:10Z,user1@okhdfcbank,unknown_vendor@upi,49999.00,DEV-NEW-4412,Moscow,SUCCESS,89.5
+2026-09-20T11:47:30Z,user1@okhdfcbank,unknown_vendor@upi,50000.00,DEV-NEW-4412,Moscow,SUCCESS,94.0
+2026-09-20T11:50:00Z,user2@axisbank,friend@sbi,1500.00,DEV-MOB-3320,Mumbai,SUCCESS,12.0
