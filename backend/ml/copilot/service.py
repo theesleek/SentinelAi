@@ -20,22 +20,38 @@ class CopilotService:
         try:
             # 1. Build Context
             context = self.context_builder.build_context(request.query, db_path=db_path)
+            intent = context.pop("intent", "UNKNOWN")
             
-            # Extract metadata for the structured response
+            if intent == "GREETING":
+                return CopilotResponse(
+                    status="success",
+                    answer="Hello. I’m the SentinelAI X Security Copilot. I can analyze alerts, risk scores, behavioral anomalies, attack-graph relationships, explainability results, and incident context from the available SentinelAI X data.",
+                    confidence="HIGH",
+                    context_status="NO_SECURITY_QUERY"
+                )
+            
             sources = context.pop("sources", [])
-            alert_ids = [a.get("alert_id") for a in context.get("alerts", [])]
-            event_ids = [e.get("event_id") for e in context.get("events", []) if "event_id" in e]
-            entity_ids = [e.get("entity_id") for e in context.get("entities", [])]
-            graph_paths = context.get("graph_paths", [])
+            
+            if intent == "SECURITY_OVERVIEW":
+                alert_ids = [a.get("alert_id") for a in context.get("top_alerts", [])]
+                event_ids = [e.get("event_id") for e in context.get("recent_events", []) if "event_id" in e]
+                entity_ids = []
+                graph_paths = []
+            else:
+                alert_ids = [a.get("alert_id") for a in context.get("alerts", [])]
+                event_ids = [e.get("event_id") for e in context.get("events", []) if "event_id" in e]
+                entity_ids = [e.get("entity_id") for e in context.get("entities", [])]
+                graph_paths = context.get("graph_paths", [])
             
             # Detect if empty context
-            is_empty = not alert_ids and not event_ids and not entity_ids and not graph_paths
+            is_empty = not alert_ids and not event_ids and not entity_ids and not graph_paths and intent != "SECURITY_OVERVIEW"
             
             if is_empty:
                 return CopilotResponse(
                     status="success",
-                    answer="Available data is insufficient to answer this query. No relevant alerts, events, or entities were found in the context.",
-                    confidence="LOW"
+                    answer="Available data is insufficient to answer this query.",
+                    confidence="LOW",
+                    context_status="INSUFFICIENT_CONTEXT"
                 )
                 
             # Convert context dictionary to formatted string
@@ -52,6 +68,8 @@ class CopilotService:
             return CopilotResponse(
                 status="success",
                 answer=answer,
+                confidence="HIGH",
+                context_status="CONTEXT_AVAILABLE",
                 sources=sources,
                 relevant_alert_ids=alert_ids,
                 relevant_event_ids=event_ids,

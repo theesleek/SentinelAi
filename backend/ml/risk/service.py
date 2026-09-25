@@ -90,7 +90,7 @@ class RiskService:
         detection_reasons: List[str] = []
 
         try:
-            results = self._detection.detect_events([event], db_path=db_path)
+            results = self._detection.detect_events([event])
             if results:
                 detection_result = results[0]
                 anomaly_score = detection_result.anomaly_score

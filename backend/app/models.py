@@ -565,6 +565,7 @@ class CopilotResponse(BaseModel):
     status: str
     answer: str
     confidence: str = "HIGH"
+    context_status: Optional[str] = None
     sources: List[str] = Field(default_factory=list)
     relevant_alert_ids: List[str] = Field(default_factory=list)
     relevant_event_ids: List[str] = Field(default_factory=list)

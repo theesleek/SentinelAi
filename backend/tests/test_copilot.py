@@ -219,3 +219,37 @@ class TestCopilotAPI:
     def test_api_copilot_malformed_request(self, client):
         resp = client.post("/copilot/query", json={"wrong_field": "test"})
         assert resp.status_code == 422 # Pydantic validation error
+
+    def test_intent_greeting(self, copilot_service, test_db):
+        req = CopilotQueryRequest(query="hello")
+        resp = copilot_service.query(req, db_path=test_db)
+        assert resp.status == "success"
+        assert resp.context_status == "NO_SECURITY_QUERY"
+        assert "Hello. I’m the SentinelAI X Security Copilot" in resp.answer
+
+    def test_intent_multiple_greetings(self, copilot_service, test_db):
+        for greeting in ["hi", "good morning", "hey"]:
+            req = CopilotQueryRequest(query=greeting)
+            resp = copilot_service.query(req, db_path=test_db)
+            assert resp.context_status == "NO_SECURITY_QUERY"
+
+    def test_intent_broad_overview(self, copilot_service, test_db):
+        req = CopilotQueryRequest(query="What is happening?")
+        resp = copilot_service.query(req, db_path=test_db)
+        assert resp.status == "success"
+        assert resp.context_status == "CONTEXT_AVAILABLE"
+        assert "SystemOverview" in resp.sources
+
+    def test_intent_broad_overview_variations(self, copilot_service, test_db):
+        for phrase in ["What's going on?", "Show me the current threats"]:
+            req = CopilotQueryRequest(query=phrase)
+            resp = copilot_service.query(req, db_path=test_db)
+            assert resp.context_status == "CONTEXT_AVAILABLE"
+            
+    def test_truly_empty_context_fallback(self, copilot_service, test_db):
+        req = CopilotQueryRequest(query="this query does not match any known intent or IDs and is totally unknown")
+        resp = copilot_service.query(req, db_path=test_db)
+        assert resp.status == "success"
+        assert resp.context_status == "INSUFFICIENT_CONTEXT"
+        assert "insufficient" in resp.answer.lower()
+

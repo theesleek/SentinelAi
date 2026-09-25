@@ -40,3 +40,18 @@ data/processed/*.db
 # IDEs
 .vscode/
 .idea/
+
+# Node / Frontend
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.eslintcache
+frontend/dist/
+frontend/check_console.js
+frontend/check_playwright.js
+frontend/*.png
+
+# Reports and logs
+reports_output/
+*.log

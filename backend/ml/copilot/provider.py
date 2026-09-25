@@ -49,7 +49,7 @@ class GroqProvider(BaseLLMProvider):
             raise RuntimeError("LLM Provider request timed out.")
         except httpx.HTTPStatusError as e:
             # We never log or expose the raw response containing the API key or raw errors to the user.
-            logger.error(f"LLM Provider HTTP error occurred (Status {e.response.status_code})")
+            logger.error(f"LLM Provider HTTP error occurred (Status {e.response.status_code}): {e.response.text}")
             raise RuntimeError("LLM Provider returned an HTTP error.")
         except Exception as e:
             logger.error("Unexpected LLM Provider error.")

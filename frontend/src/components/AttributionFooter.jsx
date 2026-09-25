@@ -16,28 +16,28 @@ export const AttributionFooter = () => {
   const { title, team, contact } = siteConfig.attribution;
 
   return (
-    <footer className="w-full py-8 px-6 mt-auto border-t border-gray-800 bg-gray-950 text-gray-400">
+    <footer className="w-full py-8 px-6 mt-auto border-t border-border/50 bg-background/50 backdrop-blur-md text-foreground/70">
       <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between text-sm">
         
         {/* Left Side: Built By & Names */}
         <div className="flex flex-col md:flex-row items-center md:items-start gap-2 md:gap-6 text-center md:text-left">
-          <span className="font-semibold text-gray-500 tracking-wider text-xs uppercase">{title}</span>
+          <span className="font-semibold text-foreground/60 tracking-widest text-xs uppercase font-mono">{title}</span>
           <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
             {team.map((name, index) => (
-              <span key={name} className="text-gray-300 font-medium">
+              <span key={name} className="text-foreground/80 font-medium tracking-wide">
                 {name}
-                {index < team.length - 1 && <span className="hidden md:inline text-gray-700 ml-4">•</span>}
+                {index < team.length - 1 && <span className="hidden md:inline text-gray-700 ml-4">/</span>}
               </span>
             ))}
           </div>
         </div>
 
         {/* Right Side: Contact */}
-        <div className="mt-4 md:mt-0 flex items-center gap-2">
-          <span className="text-gray-500">contact-</span>
+        <div className="mt-4 md:mt-0 flex items-center gap-2 font-mono text-xs">
+          <span className="text-foreground/60">contact-</span>
           <a 
             href={`mailto:${contact}`} 
-            className="text-gray-300 hover:text-white transition-colors duration-200"
+            className="text-foreground/80 hover:text-primary transition-colors duration-300 tracking-wide"
           >
             {contact}
           </a>

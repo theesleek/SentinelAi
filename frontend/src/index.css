@@ -1,0 +1,55 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  /* LIGHT MODE (White Mode) - Government / Professional look */
+  :root {
+    --background: #f8fafc; /* Very light slate for background */
+    --surface: #ffffff; /* White cards and sidebars */
+    --surface-highlight: #f1f5f9;
+    --border: #e2e8f0;
+    --foreground: #0f172a; /* Dark navy for text */
+    --primary: #1d4ed8; /* Corporate blue */
+    --primary-glow: rgba(29, 78, 216, 0.15);
+    --destructive: #ef4444;
+    --warning: #f59e0b;
+    --success: #10b981;
+    --grid-pattern: url("data:image/svg+xml,%3Csvg width='40' height='40' viewBox='0 0 40 40' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M0 0h40v40H0V0zm20 20h20v20H20V20zM0 20h20v20H0V20z' fill='%23e2e8f0' fill-opacity='0.4' fill-rule='evenodd'/%3E%3C/svg%3E");
+  }
+
+  /* DARK MODE (Original style) */
+  .dark {
+    --background: #050505;
+    --surface: #0a0a0a;
+    --surface-highlight: #141414;
+    --border: #1f1f1f;
+    --foreground: #e5e5e5;
+    --primary: #3b82f6;
+    --primary-glow: rgba(59, 130, 246, 0.5);
+    --destructive: #ef4444;
+    --warning: #f59e0b;
+    --success: #10b981;
+    --grid-pattern: url("data:image/svg+xml,%3Csvg width='40' height='40' viewBox='0 0 40 40' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M0 0h40v40H0V0zm20 20h20v20H20V20zM0 20h20v20H0V20z' fill='%23111111' fill-opacity='0.4' fill-rule='evenodd'/%3E%3C/svg%3E");
+  }
+
+  * {
+    border-color: var(--border);
+  }
+  
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: 'Inter', system-ui, sans-serif;
+    overflow-x: hidden;
+  }
+}
+
+@layer utilities {
+  .glass-panel {
+    @apply bg-surface/50 backdrop-blur-md border border-border/50;
+  }
+  .cyber-glow {
+    box-shadow: 0 0 20px var(--primary-glow);
+  }
+}
