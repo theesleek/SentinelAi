@@ -1,24 +1,29 @@
 import React, { useState, useEffect } from 'react';
 import { Outlet, NavLink, useLocation } from 'react-router-dom';
-import { Shield, LayoutDashboard, Bell, Network, MessageSquare, FileText, Menu, X, Home, Sun, Moon, Info, Target, HelpCircle, Eye } from 'lucide-react';
+import { Shield, LayoutDashboard, Bell, Network, MessageSquare, FileText, Menu, X, Home, Sun, Moon, Info, Target, Eye, Mail, BriefcaseBusiness } from 'lucide-react';
 import { AttributionFooter } from '../components/AttributionFooter';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTheme } from 'next-themes';
+import { useAuth0 } from '@auth0/auth0-react';
 
 const navItems = [
   { path: '/', label: 'Home', icon: Home, exact: true },
   { path: '/dashboard', label: 'Command Center', icon: LayoutDashboard },
   { path: '/ingest', label: 'Data Ingestion', icon: FileText },
   { path: '/alerts', label: 'Alerts', icon: Bell },
+  { path: '/incidents', label: 'Incidents', icon: BriefcaseBusiness },
   { path: '/graph', label: 'Attack Graph', icon: Network },
   { path: '/copilot', label: 'Copilot', icon: MessageSquare },
   { path: '/reports', label: 'Reports', icon: FileText },
+  { path: '/about', label: 'About / Team', icon: Info },
+  { path: '/contact', label: 'Contact', icon: Mail },
 ];
 
 export const MainLayout = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const location = useLocation();
   const { theme, setTheme } = useTheme();
+  const { isAuthenticated, user, loginWithRedirect, logout } = useAuth0();
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
@@ -41,13 +46,28 @@ export const MainLayout = () => {
         {/* Top links (desktop) */}
         <div className="hidden md:flex items-center gap-6">
           <div className="flex items-center gap-6 mr-4 text-sm font-medium text-foreground/70">
-            <a href="#" className="flex items-center gap-1.5 hover:text-primary transition-colors"><Info className="w-4 h-4" /> About</a>
+            <NavLink to="/about" className="flex items-center gap-1.5 hover:text-primary transition-colors"><Info className="w-4 h-4" /> About / Team</NavLink>
             <a href="#" className="flex items-center gap-1.5 hover:text-primary transition-colors"><Target className="w-4 h-4" /> Our Mission</a>
-            <a href="#" className="flex items-center gap-1.5 hover:text-primary transition-colors"><HelpCircle className="w-4 h-4" /> Help</a>
+            <NavLink to="/contact" className="flex items-center gap-1.5 hover:text-primary transition-colors"><Mail className="w-4 h-4" /> Contact</NavLink>
           </div>
-          <button className="flex items-center gap-2 px-3 py-1.5 bg-primary/10 text-primary hover:bg-primary/20 rounded-md font-semibold text-sm transition-colors border border-primary/20">
-            <Eye className="w-4 h-4" /> Demo Mode
-          </button>
+          {isAuthenticated ? (
+            <button
+              type="button"
+              onClick={() => logout({ logoutParams: { returnTo: window.location.origin } })}
+              className="flex items-center gap-2 px-3 py-1.5 bg-primary/10 text-primary hover:bg-primary/20 rounded-md font-semibold text-sm transition-colors border border-primary/20"
+              title={user?.email || user?.name || 'Sign out'}
+            >
+              Sign out
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => loginWithRedirect()}
+              className="flex items-center gap-2 px-3 py-1.5 bg-primary/10 text-primary hover:bg-primary/20 rounded-md font-semibold text-sm transition-colors border border-primary/20"
+            >
+              Sign in
+            </button>
+          )}
           
           {mounted && (
             <button
@@ -112,6 +132,29 @@ export const MainLayout = () => {
                   );
                 })}
               </nav>
+
+              <div className="border-t border-border p-4 text-xs text-foreground/60">
+                {isAuthenticated ? (
+                  <>
+                    <p className="truncate">{user?.email || user?.name || 'Signed in'}</p>
+                    <button
+                      type="button"
+                      onClick={() => logout({ logoutParams: { returnTo: window.location.origin } })}
+                      className="mt-2 font-semibold text-primary hover:underline"
+                    >
+                      Sign out
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => loginWithRedirect()}
+                    className="font-semibold text-primary hover:underline"
+                  >
+                    Sign in
+                  </button>
+                )}
+              </div>
             </motion.aside>
           )}
         </AnimatePresence>
@@ -141,9 +184,11 @@ export const MainLayout = () => {
             </AnimatePresence>
           </div>
           
-          <div className="z-10 relative">
-            <AttributionFooter />
-          </div>
+          {location.pathname !== '/about' && (
+            <div className="z-10 relative">
+              <AttributionFooter />
+            </div>
+          )}
         </main>
       </div>
 

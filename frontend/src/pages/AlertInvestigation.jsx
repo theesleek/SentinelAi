@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { alertsAPI, responseAPI } from '../services/api';
+import { alertsAPI, incidentsAPI, responseAPI } from '../services/api';
 import { AlertOctagon, Activity, Hash, Clock, ShieldAlert, ChevronRight, User, Terminal, Server, Zap, Play, CheckCircle2, Shield, XCircle } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
@@ -14,7 +14,7 @@ const SOARPanel = ({ alertId }) => {
   const loadActions = async () => {
     try {
       const res = await responseAPI.getActions(alertId);
-      setActions(res.data.actions || []);
+      setActions(Array.isArray(res.data) ? res.data : (res.data?.actions || []));
     } catch (err) {
       console.error(err);
     }
@@ -88,7 +88,7 @@ const SOARPanel = ({ alertId }) => {
                   <Shield className="w-5 h-5 text-foreground/70" />
                   <div>
                     <h4 className="font-bold text-foreground tracking-wide">{act.action_type}</h4>
-                    <p className="text-xs text-foreground/70 font-mono mt-1">Target: {act.target_entity_id}</p>
+                    <p className="text-xs text-foreground/70 font-mono mt-1">Target: {act.target_entity}</p>
                   </div>
                 </div>
                 <div className={`px-3 py-1 rounded text-[10px] font-mono tracking-widest uppercase border ${getStatusStyle(act.status)}`}>
@@ -97,7 +97,7 @@ const SOARPanel = ({ alertId }) => {
               </div>
 
               <div className="text-sm text-foreground/80 font-light mb-6 p-3 bg-black/30 rounded-lg border border-white/5">
-                {act.reasoning}
+                {act.reason}
               </div>
 
               {/* Status Timeline */}
@@ -145,6 +145,8 @@ export const AlertInvestigation = () => {
   const [alerts, setAlerts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedAlert, setSelectedAlert] = useState(null);
+  const [creatingIncident, setCreatingIncident] = useState(false);
+  const [incidentMessage, setIncidentMessage] = useState('');
 
   useEffect(() => {
     fetchAlerts();
@@ -159,6 +161,25 @@ export const AlertInvestigation = () => {
       console.error(e);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const createIncident = async () => {
+    if (!selectedAlert || creatingIncident) return;
+    setCreatingIncident(true);
+    setIncidentMessage('');
+    try {
+      const response = await incidentsAPI.create({
+        title: `Investigation: ${selectedAlert.title}`,
+        description: selectedAlert.description,
+        severity: selectedAlert.severity,
+        alert_ids: [selectedAlert.alert_id],
+      });
+      setIncidentMessage(`Created ${response.data.incident.incident_id}. Open Incidents to continue the investigation.`);
+    } catch (err) {
+      setIncidentMessage(err.response?.data?.detail || 'Could not create an incident.');
+    } finally {
+      setCreatingIncident(false);
     }
   };
 
@@ -298,6 +319,19 @@ export const AlertInvestigation = () => {
                   </div>
                 </section>
               </div>
+
+              <section className="rounded-xl border border-primary/20 bg-primary/5 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-xs font-mono text-primary uppercase tracking-widest">Case management</h3>
+                    <p className="mt-1 text-xs text-foreground/60">Persist this alert and its related events as an auditable incident.</p>
+                  </div>
+                  <button type="button" onClick={createIncident} disabled={creatingIncident} className="rounded border border-primary/30 bg-primary/10 px-3 py-2 text-xs font-mono uppercase tracking-widest text-primary disabled:opacity-50">
+                    {creatingIncident ? 'Creating...' : 'Create incident'}
+                  </button>
+                </div>
+                {incidentMessage && <p className="mt-3 text-xs text-foreground/70">{incidentMessage}</p>}
+              </section>
 
               {selectedAlert.risk_factors && selectedAlert.risk_factors.length > 0 && (
                 <section>

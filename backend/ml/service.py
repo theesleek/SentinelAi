@@ -1,7 +1,7 @@
 import logging
 import os
 from typing import Any, Dict, List, Optional
-from backend.app.database import get_all_events, get_event_by_id, save_events
+from backend.app.database import get_all_events, get_event_by_id, update_events
 from backend.app.models import CanonicalEvent, DetectResponse, DetectionResult, EventStatus
 from backend.ml.anomaly_detector import DEFAULT_ARTIFACT_PATH, IsolationForestAnomalyDetector
 from backend.ml.base import BaseDetector
@@ -128,7 +128,7 @@ class DetectionService:
                     events_to_update.append(event)
 
         if update_status and events_to_update:
-            save_events(events_to_update, db_path=db_path)
+            update_events(events_to_update, db_path=db_path)
 
         return DetectResponse(
             status="success",

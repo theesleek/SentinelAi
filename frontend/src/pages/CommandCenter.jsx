@@ -33,30 +33,29 @@ export const CommandCenter = () => {
     setLoading(true);
     setError(null);
     try {
-      const [alertsRes, eventsRes, graphRes] = await Promise.all([
+      const [alertsRes, alertStatsRes, healthRes, graphRes] = await Promise.all([
         alertsAPI.getAlerts(),
-        dashboardAPI.getEvents(100),
+        alertsAPI.getStats(),
+        dashboardAPI.getHealth(),
         graphAPI.getSummary()
       ]);
 
       const alerts = alertsRes.data?.alerts || (Array.isArray(alertsRes.data) ? alertsRes.data : []);
-      const events = Array.isArray(eventsRes.data) ? eventsRes.data : (eventsRes.data?.events || []);
+      const alertStats = alertStatsRes.data || {};
+      const alertsBySeverity = alertStats.by_severity || {};
       const graphSummary = graphRes.data || {};
 
-      const criticalAlerts = alerts.filter(a => a.severity === 'CRITICAL');
-      const highAlerts = alerts.filter(a => a.severity === 'HIGH');
-      
       const severityDist = [
-        { name: 'CRITICAL', count: criticalAlerts.length, color: '#ef4444' },
-        { name: 'HIGH', count: highAlerts.length, color: '#f59e0b' },
-        { name: 'MEDIUM', count: alerts.filter(a => a.severity === 'MEDIUM').length, color: '#3b82f6' },
-        { name: 'LOW', count: alerts.filter(a => a.severity === 'LOW').length, color: '#10b981' }
+        { name: 'CRITICAL', count: alertsBySeverity.CRITICAL || 0, color: '#ef4444' },
+        { name: 'HIGH', count: alertsBySeverity.HIGH || 0, color: '#f59e0b' },
+        { name: 'MEDIUM', count: alertsBySeverity.MEDIUM || 0, color: '#3b82f6' },
+        { name: 'LOW', count: alertsBySeverity.LOW || 0, color: '#10b981' }
       ];
 
       setStats({
-        totalAlerts: alerts.length,
-        criticalCount: criticalAlerts.length,
-        totalEvents: events.length,
+        totalAlerts: alertStats.total_alerts ?? alerts.length,
+        criticalCount: alertsBySeverity.CRITICAL || 0,
+        totalEvents: healthRes.data?.database?.total_events || 0,
         entitiesTracked: graphSummary.node_count || 0,
         edgeCount: graphSummary.edge_count || 0,
         severityDist,
@@ -115,7 +114,7 @@ export const CommandCenter = () => {
         <div>
           <h1 className="text-[28px] font-bold text-foreground tracking-tight mb-2">Command Center</h1>
           <p className="text-foreground/60 text-sm">
-            Structured detection evidence from behavioral analysis with classification and confidence scoring.
+            Event, alert, and graph summaries from stored records and configured analysis workflows.
           </p>
         </div>
       </div>
@@ -123,8 +122,8 @@ export const CommandCenter = () => {
       {/* KPI Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatWidget label="TOTAL EVENTS" value={stats?.totalEvents} />
-        <StatWidget label="ACTIVE ALERTS" value={stats?.totalAlerts} />
-        <StatWidget label="CRITICAL THREATS" value={stats?.criticalCount} />
+        <StatWidget label="TOTAL ALERTS" value={stats?.totalAlerts} />
+        <StatWidget label="CRITICAL ALERTS" value={stats?.criticalCount} />
         <StatWidget label="GRAPH ENTITIES" value={stats?.entitiesTracked} />
       </div>
 
@@ -191,7 +190,7 @@ export const CommandCenter = () => {
 
                   <div className="mt-auto pt-4 border-t border-border">
                     <div className="flex items-center justify-between text-[11px] font-semibold text-foreground/50 mb-1.5">
-                      <span>CONFIDENCE</span>
+                      <span>RISK SCORE</span>
                       <span>{alert.risk_score.toFixed(0)}%</span>
                     </div>
                     <div className="h-1.5 w-full bg-surfaceHighlight rounded-full overflow-hidden">

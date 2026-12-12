@@ -6,6 +6,14 @@ SentinelAI X is a modular intelligence platform uniting cybersecurity log analys
 
 ---
 
+## Project Team
+
+- [Rishi Srivastava](https://github.com/theesleek)
+- Rishab
+- Anshika
+
+---
+
 ## Phase 1: Repository Foundation & Ingestion Engine
 
 This repository represents the initial foundation and data ingestion layer of SentinelAI X. It provides:
@@ -46,7 +54,7 @@ SentinelAi/
 │   │   │   ├── analyzer.py    # BehavioralAnalyzer deviation calculation
 │   │   │   └── service.py     # BehavioralService orchestrator
 │   │   └── README.md
-│   └── tests/                 # Automated pytest suite (35 tests)
+│   └── tests/                 # Automated pytest suite
 │       ├── __init__.py
 │       ├── conftest.py        # Fixtures and temporary database setup
 │       ├── test_health.py     # Health endpoint verification
@@ -307,6 +315,7 @@ Returns total node/edge counts and entity distribution.
 
 ### Assumptions and Limitations
 - The graph lives in-memory. A graph database (e.g., Neo4j) can replace the backing engine in future phases without changing the API layer.
+- Ingestion updates the graph incrementally, while startup and `POST /graph/update` can rebuild it from persisted SQLite events. Nodes and edges retain linked event IDs and relationship provenance (`derived` or `heuristic`) for investigation.
 - "Suspicious path" detection is a **heuristic** that flags paths where any node or edge exceeds a risk threshold. It does not definitively confirm a real attack.
 - Centrality is computed on the undirected projection to account for sparse security telemetry relationships.
 
@@ -414,26 +423,30 @@ Accepts a list of `event_ids` to force the correlation engine to evaluate those 
 
 ## Phase 8: AI Security Copilot
 
-The AI Security Copilot provides analyst-friendly, natural language answers to complex security investigations. Instead of behaving like a generic chatbot, it strictly acts as a **RAG (Retrieval-Augmented Generation) layer** over SentinelAI X's existing intelligence modules.
+The AI Security Copilot provides analyst-oriented natural-language responses using bounded deterministic retrieval over SentinelAI X data. It is not a full semantic/vector-search RAG system, and generated text is not guaranteed to be correct or fully grounded.
 
 ### Copilot Architecture
 1. **API Layer**: Exposes `POST /copilot/query` to receive natural language questions.
 2. **Context Builder**: Deterministically parses queries for known entity formats (Alert IDs, Event IDs, User/Device/IP IDs) or keywords. It pulls structured intelligence—risk assessments, explainability summaries, behavioral deviations, and attack graph relationships—from existing modules.
 3. **LLM Provider Abstraction**: A clean interface (`BaseLLMProvider`) abstracts away the LLM backend. Currently powered by `GroqProvider` (using Llama-3, for instance), while a `MockLLMProvider` ensures unit tests execute flawlessly without consuming API credits.
-4. **Structured Response**: Returns a `CopilotResponse` payload containing the LLM's answer alongside strictly traced references (`sources`, `relevant_alert_ids`, `relevant_graph_paths`).
+4. **Structured Response**: Returns a `CopilotResponse` payload containing the LLM's answer alongside retrieved evidence, incident IDs, sources, alert IDs, event IDs, and graph paths. These references identify records used for context; they do not independently verify every generated claim.
+5. **Bounded Operations**: Conversation history, evidence, context size, provider retries, and API requests are bounded. The provider-backed endpoint has a per-subject sliding-window rate limit.
 
 ### Context Retrieval Strategy
 The Copilot currently employs a lightweight, deterministic retrieval strategy (without requiring a bulky vector database). It scans the user prompt for:
 - Alert patterns (e.g., `ALT-[A-Z0-9]+`)
 - Event patterns (e.g., `evt-...`)
 - Entity patterns (e.g., `user_...`, `ip_address...`)
+- Incident patterns (e.g., `INC-...`) and their linked alert/event evidence
 - Graph paths (if multiple entities are mentioned, it automatically checks the Attack Graph for connections).
 
 ### Grounding & Safety Mechanisms
-- **Strict Context Grounding**: The system prompt aggressively instructs the LLM to only use the provided structured context. While LLMs can still hallucinate, the primary safeguard is the strict architectural requirement that all answers are backed by the deterministic `sources` returned alongside the text.
+- **Context Guidance**: The system prompt instructs the LLM to use the provided structured context. This is a prompt-level safeguard, not a guarantee against hallucination; returned references identify retrieved records and do not prove every generated statement.
 - **Insufficient Data Checks**: If the context builder finds nothing relevant, the API immediately short-circuits to an "insufficient data" response before even consulting the LLM.
 - **No Action Execution**: The Copilot cannot autonomously isolate hosts, reset passwords, or modify records. It provides read-only analyst recommendations.
 - **Secret Protection**: API Keys are isolated in environment variables.
+- **Prompt-Injection Boundary**: Retrieved database and analyst text is passed as untrusted evidence; the system prompt explicitly rejects instructions embedded in records.
+- **Provider Failure Handling**: Missing keys, timeouts, rate limits, malformed responses, and provider HTTP errors return a bounded local evidence summary and an explicit provider status.
 
 ### Groq Configuration & Environment Setup
 To enable the Copilot, you must configure the LLM provider via a local `.env` file.
@@ -467,7 +480,7 @@ To enable the Copilot, you must configure the LLM provider via a local `.env` fi
 {
   "status": "success",
   "answer": "Based on the Attack Graph, user_123 connected to 192.168.1.1. There is an active CRITICAL alert (ALT-XYZ) highlighting anomalous volume.",
-  "confidence": "HIGH",
+  "confidence": "UNASSESSED",
   "sources": [
     "GraphPath:user_123->192.168.1.1",
     "Alert:ALT-XYZ"
@@ -487,8 +500,27 @@ To enable the Copilot, you must configure the LLM provider via a local `.env` fi
 ```
 
 ### Known Limitations
-- Does not yet implement persistent chat memory across turns.
-- RAG relies on deterministic ID extraction; complex semantic searches requiring vector DB embeddings are deferred.
+- Conversation history is accepted per request for follow-up grounding but is not persisted server-side across sessions.
+- Retrieval relies on deterministic ID extraction and structured keywords; complex semantic search and vector embeddings are not implemented. The current evidence-oriented workflow does not yet justify the operational cost of a vector index, and Copilot confidence is not calibrated.
+
+---
+
+## Persisted Incident / Case Management
+
+Alerts remain the correlation output; incidents are the persisted analyst case layer built from one or more alerts and/or events. Incidents store lifecycle state, severity, risk score, owner, linked evidence, timeline entries, and audit history in normalized SQLite tables.
+
+### Incident Endpoints
+
+- `POST /incidents` creates a case from existing `alert_ids` and/or `event_ids`.
+- `GET /incidents` lists cases with bounded status, severity, owner, and limit filters.
+- `GET /incidents/{incident_id}` retrieves the complete case and evidence.
+- `PATCH /incidents/{incident_id}` updates title, description, owner, severity, or validated lifecycle status.
+- `POST /incidents/{incident_id}/evidence` adds an alert, event, graph, Copilot, report, or analyst-note evidence link.
+- `POST /incidents/{incident_id}/timeline` records an analyst timeline event.
+- `GET /incidents/{incident_id}/audit` retrieves lifecycle and evidence-change history.
+- `POST /reports/generate/incident/{incident_id}` exports a report from the persisted case, including its case timeline and evidence context.
+
+Valid status transitions are enforced. Incident endpoints require separate `incidents:read` and `incidents:write` permissions. Set `SENTINEL_DATA_ISOLATION_MODE=tenant` to route each verified Auth0 subject to an independently bound SQLite database; `single_operator` preserves the legacy shared database and requires `SENTINEL_OPERATOR_SUBJECT` outside development.
 
 ---
 
@@ -592,9 +624,7 @@ python -m backend.ml.evaluate --artifact backend/ml/artifacts/isolation_forest.j
 
 ## Running the Automated Test Suite
 
-Run the full pytest suite (all 35 tests):
+Run the full backend pytest suite:
 ```bash
 python -m pytest backend/tests -v
 ```
-
-

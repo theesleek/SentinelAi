@@ -1,3 +1,4 @@
+import sqlite3
 from datetime import datetime, timezone
 import pytest
 from backend.app.database import (
@@ -5,7 +6,8 @@ from backend.app.database import (
     get_all_events,
     get_event_by_id,
     init_db,
-    save_events
+    save_events,
+    update_events,
 )
 from backend.app.models import CanonicalEvent, EventStatus, SeverityLevel
 
@@ -79,7 +81,80 @@ def test_batch_save_and_pagination(test_db_environment):
     assert len(page_3) == 2
 
 
+def test_duplicate_event_ids_are_idempotent_and_do_not_replace_existing_data(test_db_environment):
+    original = CanonicalEvent(
+        event_id="duplicate-event",
+        source="original",
+        event_type="login",
+        risk_score=10.0,
+    )
+    replacement = CanonicalEvent(
+        event_id="duplicate-event",
+        source="replacement",
+        event_type="login",
+        risk_score=99.0,
+    )
+
+    assert save_events([original], db_path=test_db_environment) == 1
+    assert save_events([replacement], db_path=test_db_environment) == 0
+
+    fetched = get_event_by_id("duplicate-event", db_path=test_db_environment)
+    assert fetched.source == "original"
+    assert fetched.risk_score == 10.0
+
+
+def test_update_events_changes_existing_records_without_inserting(test_db_environment):
+    event = CanonicalEvent(
+        event_id="update-event",
+        source="auth",
+        event_type="login",
+        risk_score=10.0,
+        status=EventStatus.NEW,
+    )
+    save_events([event], db_path=test_db_environment)
+    event.risk_score = 91.0
+    event.status = EventStatus.FLAGGED
+
+    assert update_events([event], db_path=test_db_environment) == 1
+    fetched = get_event_by_id("update-event", db_path=test_db_environment)
+    assert fetched.risk_score == 91.0
+    assert fetched.status == EventStatus.FLAGGED
+
+
 def test_get_nonexistent_event(test_db_environment):
     """Test retrieving an event ID that doesn't exist returns None."""
     result = get_event_by_id("does-not-exist", db_path=test_db_environment)
     assert result is None
+
+
+def test_sqlite_backup_restore_preserves_persisted_events(test_db_environment, tmp_path):
+    event = CanonicalEvent(
+        event_id="backup-restore-event",
+        source="test",
+        event_type="backup_validation",
+        user_id="operator",
+        metadata={"verified": True},
+    )
+    save_events([event], db_path=test_db_environment)
+    backup_path = tmp_path / "sentinelai.backup.db"
+    restored_path = tmp_path / "sentinelai.restored.db"
+
+    with sqlite3.connect(test_db_environment) as source:
+        with sqlite3.connect(backup_path) as backup:
+            source.backup(backup)
+
+    with sqlite3.connect(backup_path) as backup:
+        assert backup.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        with sqlite3.connect(restored_path) as restored:
+            backup.backup(restored)
+
+    with sqlite3.connect(restored_path) as restored:
+        assert restored.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        row = restored.execute(
+            "SELECT event_id, metadata FROM events WHERE event_id = ?",
+            ("backup-restore-event",),
+        ).fetchone()
+
+    assert row is not None
+    assert row[0] == "backup-restore-event"
+    assert row[1] == '{"verified": true}'

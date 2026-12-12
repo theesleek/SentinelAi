@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from enum import Enum
+import math
 from typing import Any, Dict, List, Optional
 import uuid
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -126,8 +127,10 @@ class IngestResponse(BaseModel):
     total_records: int
     ingested_count: int
     failed_count: int
-    errors: List[str] = []
-    sample_events: List[CanonicalEvent] = []
+    duplicate_count: int = 0
+    event_ids: List[str] = Field(default_factory=list)
+    errors: List[str] = Field(default_factory=list)
+    sample_events: List[CanonicalEvent] = Field(default_factory=list)
 
 
 class HealthResponse(BaseModel):
@@ -200,6 +203,68 @@ class DetectResponse(BaseModel):
     total_evaluated: int
     anomalies_detected: int
     results: List[DetectionResult]
+
+
+class CICIDS2017PredictionRequest(BaseModel):
+    """Request body for bounded CIC-IDS2017 binary flow inference."""
+    rows: List[Dict[str, float]] = Field(
+        min_length=1,
+        max_length=1000,
+        description="Between 1 and 1000 flow records keyed by the model's exact feature names.",
+    )
+
+    @field_validator("rows", mode="before")
+    @classmethod
+    def validate_finite_numeric_rows(cls, rows: Any) -> Any:
+        if not isinstance(rows, list):
+            raise ValueError("rows must be a list of feature objects.")
+        for row_index, row in enumerate(rows):
+            if not isinstance(row, dict):
+                raise ValueError(f"Row {row_index} must be a feature object.")
+            normalized_row: Dict[str, float] = {}
+            for feature_name, value in row.items():
+                if (
+                    not isinstance(feature_name, str)
+                    or isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                ):
+                    raise ValueError(
+                        f"Row {row_index} feature {feature_name!r} must be a finite number."
+                    )
+                try:
+                    numeric_value = float(value)
+                except (OverflowError, ValueError) as error:
+                    raise ValueError(
+                        f"Row {row_index} feature {feature_name!r} must be a finite number."
+                    ) from error
+                if not math.isfinite(numeric_value):
+                    raise ValueError(
+                        f"Row {row_index} feature {feature_name!r} must be a finite number."
+                    )
+                normalized_row[feature_name] = numeric_value
+            rows[row_index] = normalized_row
+        return rows
+
+
+class CICIDS2017Prediction(BaseModel):
+    """One CIC-IDS2017 binary prediction."""
+    class_id: int = Field(ge=0, le=1)
+    class_label: str
+    class_probabilities: Dict[str, float]
+
+
+class CICIDS2017PredictionResponse(BaseModel):
+    """Response body for CIC-IDS2017 binary flow inference."""
+    model_version: str
+    feature_count: int
+    predictions: List[CICIDS2017Prediction]
+
+
+class CICIDS2017ReadinessResponse(BaseModel):
+    """Readiness status for the optional CIC-IDS2017 inference service."""
+    status: str
+    model_version: str
+    feature_count: int
 
 
 class BehaviorStatus(str, Enum):
@@ -558,21 +623,33 @@ class AlertStatsResponse(BaseModel):
 from typing import List, Optional, Dict, Any
 from pydantic import BaseModel, Field
 
+class CopilotMessage(BaseModel):
+    """A bounded prior turn supplied for follow-up Copilot questions."""
+    role: str = Field(pattern=r"^(user|assistant)$")
+    content: str = Field(min_length=1, max_length=4000)
+
 class CopilotQueryRequest(BaseModel):
-    query: str
+    query: str = Field(min_length=1, max_length=4000)
+    history: List[CopilotMessage] = Field(default_factory=list, max_length=12)
 
 class CopilotResponse(BaseModel):
     status: str
     answer: str
-    confidence: str = "HIGH"
+    confidence: str = Field(
+        default="UNASSESSED",
+        description="Not a calibrated measure of answer correctness.",
+    )
     context_status: Optional[str] = None
     sources: List[str] = Field(default_factory=list)
     relevant_alert_ids: List[str] = Field(default_factory=list)
     relevant_event_ids: List[str] = Field(default_factory=list)
     relevant_entity_ids: List[str] = Field(default_factory=list)
+    relevant_incident_ids: List[str] = Field(default_factory=list)
     relevant_graph_paths: List[Dict[str, Any]] = Field(default_factory=list)
+    evidence: List[Dict[str, Any]] = Field(default_factory=list)
     explanation_factors: List[str] = Field(default_factory=list)
     recommendations: List[str] = Field(default_factory=list)
+    provider_status: str = "NOT_REQUESTED"
     error_message: Optional[str] = None
 
 
@@ -641,6 +718,7 @@ class TimelineEvent(BaseModel):
 class IncidentReport(BaseModel):
     report_id: str = Field(default_factory=lambda: f"REP-{uuid.uuid4().hex[:8].upper()}")
     alert_id: str
+    incident_id: Optional[str] = None
     generated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     title: str
     executive_summary: str
@@ -657,3 +735,111 @@ class IncidentReport(BaseModel):
     response_actions: List[Dict[str, Any]]
     limitations: List[str]
     filepath: Optional[str] = None
+
+
+# --- Phase 11: Persisted Incident / Case Management ---
+class IncidentStatus(str, Enum):
+    OPEN = "OPEN"
+    INVESTIGATING = "INVESTIGATING"
+    CONTAINED = "CONTAINED"
+    RESOLVED = "RESOLVED"
+    CLOSED = "CLOSED"
+
+
+class IncidentEvidenceType(str, Enum):
+    ALERT = "ALERT"
+    EVENT = "EVENT"
+    GRAPH = "GRAPH"
+    REPORT = "REPORT"
+    COPILOT = "COPILOT"
+    NOTE = "NOTE"
+
+
+class IncidentEvidence(BaseModel):
+    evidence_id: str = Field(default_factory=lambda: f"EVD-{uuid.uuid4().hex[:10].upper()}")
+    evidence_type: IncidentEvidenceType
+    record_id: str = Field(min_length=1, max_length=200)
+    summary: str = Field(default="", max_length=2000)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_by: Optional[str] = Field(default=None, max_length=200)
+
+
+class IncidentTimelineEvent(BaseModel):
+    timeline_id: str = Field(default_factory=lambda: f"TL-{uuid.uuid4().hex[:10].upper()}")
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    event_type: str = Field(min_length=1, max_length=100)
+    description: str = Field(min_length=1, max_length=4000)
+    actor: Optional[str] = Field(default=None, max_length=200)
+
+
+class IncidentAuditEntry(BaseModel):
+    audit_id: str = Field(default_factory=lambda: f"IA-{uuid.uuid4().hex[:10].upper()}")
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    actor: Optional[str] = Field(default=None, max_length=200)
+    action: str = Field(min_length=1, max_length=100)
+    field_name: Optional[str] = Field(default=None, max_length=100)
+    previous_value: Optional[str] = Field(default=None, max_length=2000)
+    new_value: Optional[str] = Field(default=None, max_length=2000)
+    reason: Optional[str] = Field(default=None, max_length=2000)
+
+
+class Incident(BaseModel):
+    incident_id: str = Field(default_factory=lambda: f"INC-{uuid.uuid4().hex[:10].upper()}")
+    title: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=4000)
+    status: IncidentStatus = IncidentStatus.OPEN
+    severity: SeverityLevel = SeverityLevel.MEDIUM
+    risk_score: float = Field(default=0.0, ge=0.0, le=100.0)
+    owner: Optional[str] = Field(default=None, max_length=200)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    alert_ids: List[str] = Field(default_factory=list, max_length=100)
+    event_ids: List[str] = Field(default_factory=list, max_length=500)
+    evidence: List[IncidentEvidence] = Field(default_factory=list, max_length=500)
+    timeline: List[IncidentTimelineEvent] = Field(default_factory=list, max_length=500)
+    audit_history: List[IncidentAuditEntry] = Field(default_factory=list, max_length=1000)
+
+
+class IncidentCreateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=4000)
+    severity: Optional[SeverityLevel] = None
+    owner: Optional[str] = Field(default=None, max_length=200)
+    alert_ids: List[str] = Field(default_factory=list, max_length=100)
+    event_ids: List[str] = Field(default_factory=list, max_length=500)
+
+
+class IncidentUpdateRequest(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    description: Optional[str] = Field(default=None, max_length=4000)
+    status: Optional[IncidentStatus] = None
+    severity: Optional[SeverityLevel] = None
+    owner: Optional[str] = Field(default=None, max_length=200)
+    reason: Optional[str] = Field(default=None, max_length=2000)
+
+
+class IncidentEvidenceRequest(BaseModel):
+    evidence_type: IncidentEvidenceType
+    record_id: str = Field(min_length=1, max_length=200)
+    summary: str = Field(default="", max_length=2000)
+
+
+class IncidentTimelineRequest(BaseModel):
+    event_type: str = Field(min_length=1, max_length=100)
+    description: str = Field(min_length=1, max_length=4000)
+
+
+class IncidentResponse(BaseModel):
+    status: str
+    incident: Incident
+
+
+class IncidentListResponse(BaseModel):
+    status: str
+    incidents: List[Incident]
+    total_count: int
+
+
+class IncidentAuditResponse(BaseModel):
+    status: str
+    audit_history: List[IncidentAuditEntry]

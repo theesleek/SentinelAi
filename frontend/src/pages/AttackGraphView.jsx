@@ -2,7 +2,7 @@ import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { ReactFlow, MiniMap, Controls, Background, useNodesState, useEdgesState, MarkerType, Handle, Position } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { graphAPI, alertsAPI } from '../services/api';
-import { Network, Search, AlertCircle, User, Server, Globe, Box, Hash } from 'lucide-react';
+import { Network, Search, AlertCircle, User, Server, Globe, Box, Hash, Filter, Link2 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
 // --- Custom Cinematic Node ---
@@ -10,7 +10,8 @@ const CinematicNode = ({ data, selected }) => {
   const getIcon = (type) => {
     switch(type) {
       case 'user': return <User className="w-4 h-4 text-primary" />;
-      case 'ip': return <Globe className="w-4 h-4 text-emerald-400" />;
+      case 'ip':
+      case 'ip_address': return <Globe className="w-4 h-4 text-emerald-400" />;
       case 'device': return <Server className="w-4 h-4 text-purple-400" />;
       default: return <Box className="w-4 h-4 text-foreground/70" />;
     }
@@ -43,6 +44,10 @@ export const AttackGraphView = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [selectedNodeData, setSelectedNodeData] = useState(null);
+  const [selectedNodeDetail, setSelectedNodeDetail] = useState(null);
+  const [selectedEdgeData, setSelectedEdgeData] = useState(null);
+  const [typeFilter, setTypeFilter] = useState('all');
+  const [severityFilter, setSeverityFilter] = useState('all');
 
   const nodeTypes = useMemo(() => ({ cinematic: CinematicNode }), []);
 
@@ -51,6 +56,8 @@ export const AttackGraphView = () => {
     setLoading(true);
     setError(null);
     setSelectedNodeData(null);
+    setSelectedNodeDetail(null);
+    setSelectedEdgeData(null);
     try {
       const res = await graphAPI.getNeighborhood(entityId, 2);
       const data = res.data;
@@ -75,34 +82,53 @@ export const AttackGraphView = () => {
         });
 
         // Push neighbors in a circle
-        if (data.neighbors) {
-          data.neighbors.forEach((n, i) => {
-            const angle = (i / (data.neighbors.length || 1)) * 2 * Math.PI;
+        const matchesFilters = (item) => {
+          const type = item.type || item.entity_type || 'unknown';
+          const severity = item.severity || 'INFO';
+          return (typeFilter === 'all' || type === typeFilter)
+            && (severityFilter === 'all' || severity === severityFilter);
+        };
+
+        const visibleNeighbors = (data.neighbors || []).filter(matchesFilters);
+        if (visibleNeighbors.length > 0) {
+          visibleNeighbors.forEach((n, i) => {
+            const angle = (i / (visibleNeighbors.length || 1)) * 2 * Math.PI;
             const x = centerX + radius * Math.cos(angle);
             const y = centerY + radius * Math.sin(angle);
+            const nodeId = n.id || n.entity_id;
             
             newNodes.push({
-              id: n.id || n.entity_id, // accommodate both id and entity_id just in case
+              id: nodeId,
               type: 'cinematic',
               position: { x, y },
               data: { 
-                id: n.id || n.entity_id, 
+                id: nodeId,
                 type: n.type || n.entity_type || 'unknown', 
-                risk_score: n.risk_score || 0 
+                risk_score: n.risk_score || 0,
+                severity: n.severity || 'INFO',
+                event_ids: n.event_ids || [],
               },
             });
           });
         }
       }
 
-      data.edges.forEach((e) => {
+      const visibleNodeIds = new Set(newNodes.map((node) => node.id));
+      (data.edges || []).forEach((e) => {
+        const source = e.source_id || e.source;
+        const target = e.target_id || e.target;
+        const relationship = e.relationship || e.relation || 'associated_with';
+        const edgeSeverity = e.max_severity || e.severity || 'INFO';
+        if (!visibleNodeIds.has(source) || !visibleNodeIds.has(target)) return;
+        if (severityFilter !== 'all' && edgeSeverity !== severityFilter) return;
         newEdges.push({
-          id: `${e.source}-${e.target}`,
-          source: e.source,
-          target: e.target,
-          label: e.relation,
+          id: `${source}::${target}::${relationship}`,
+          source,
+          target,
+          label: relationship,
+          data: { ...e, source, target, relationship },
           animated: true,
-          style: { stroke: '#3b82f6', strokeWidth: 1.5, opacity: 0.6 },
+          style: { stroke: edgeSeverity === 'CRITICAL' ? '#ef4444' : '#3b82f6', strokeWidth: 1.5, opacity: 0.6 },
           labelStyle: { fill: '#9ca3af', fontWeight: 500, fontSize: 10, fontFamily: 'JetBrains Mono' },
           labelBgStyle: { fill: '#0a0a0a', fillOpacity: 0.8 },
           markerEnd: { type: MarkerType.ArrowClosed, color: '#3b82f6' },
@@ -125,8 +151,9 @@ export const AttackGraphView = () => {
     const loadDefaultGraph = async () => {
       try {
         const res = await alertsAPI.getAlerts();
-        if (res.data && res.data.length > 0) {
-          const topAlert = res.data[0];
+        const alerts = Array.isArray(res.data) ? res.data : (res.data?.alerts || []);
+        if (alerts.length > 0) {
+          const topAlert = alerts[0];
           setSearchEntity(topAlert.primary_entity_id);
           fetchNeighborhood(topAlert.primary_entity_id);
         }
@@ -137,17 +164,38 @@ export const AttackGraphView = () => {
     loadDefaultGraph();
   }, []);
 
+  useEffect(() => {
+    if (searchEntity) {
+      fetchNeighborhood(searchEntity);
+    }
+  }, [typeFilter, severityFilter]);
+
   const handleSearch = (e) => {
     e.preventDefault();
     fetchNeighborhood(searchEntity);
   };
 
-  const onNodeClick = (_, node) => {
+  const onNodeClick = async (_, node) => {
     setSelectedNodeData(node.data);
+    setSelectedEdgeData(null);
+    try {
+      const response = await graphAPI.getEntity(node.data.id);
+      setSelectedNodeDetail(response.data);
+    } catch (err) {
+      setSelectedNodeDetail(null);
+    }
+  };
+
+  const onEdgeClick = (_, edge) => {
+    setSelectedEdgeData(edge.data || edge);
+    setSelectedNodeData(null);
+    setSelectedNodeDetail(null);
   };
 
   const onPaneClick = () => {
     setSelectedNodeData(null);
+    setSelectedNodeDetail(null);
+    setSelectedEdgeData(null);
   };
 
   return (
@@ -178,6 +226,32 @@ export const AttackGraphView = () => {
         </form>
       </div>
 
+      <div className="px-4 py-2 border-b border-border/30 bg-black/20 flex flex-wrap items-center gap-3 text-xs font-mono">
+        <Filter className="w-3.5 h-3.5 text-foreground/60" />
+        <label className="text-foreground/60 uppercase tracking-widest">
+          Type
+          <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="ml-2 rounded bg-surface border border-border/50 px-2 py-1 text-foreground">
+            <option value="all">All</option>
+            <option value="user">User</option>
+            <option value="account">Account</option>
+            <option value="device">Device</option>
+            <option value="ip_address">IP</option>
+            <option value="server">Server</option>
+            <option value="transaction">Transaction</option>
+          </select>
+        </label>
+        <label className="text-foreground/60 uppercase tracking-widest">
+          Severity
+          <select value={severityFilter} onChange={(e) => setSeverityFilter(e.target.value)} className="ml-2 rounded bg-surface border border-border/50 px-2 py-1 text-foreground">
+            <option value="all">All</option>
+            <option value="CRITICAL">Critical</option>
+            <option value="HIGH">High</option>
+            <option value="MEDIUM">Medium</option>
+            <option value="LOW">Low</option>
+          </select>
+        </label>
+      </div>
+
       <div className="flex-1 relative bg-black/20">
         {error && (
           <div className="absolute top-4 left-1/2 -translate-x-1/2 bg-destructive/20 border border-destructive/30 text-destructive px-4 py-2 rounded-md flex items-center gap-2 z-20 backdrop-blur-md text-sm">
@@ -192,6 +266,7 @@ export const AttackGraphView = () => {
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onNodeClick={onNodeClick}
+          onEdgeClick={onEdgeClick}
           onPaneClick={onPaneClick}
           nodeTypes={nodeTypes}
           fitView
@@ -237,6 +312,13 @@ export const AttackGraphView = () => {
                     {selectedNodeData.risk_score?.toFixed(0) || 0}
                   </span>
                 </div>
+                {selectedNodeDetail && (
+                  <div className="p-3 rounded-lg bg-black/30 border border-white/5 text-xs font-mono space-y-2">
+                    <div className="flex justify-between"><span className="text-foreground/60">Severity</span><span>{selectedNodeDetail.severity || 'INFO'}</span></div>
+                    <div className="flex justify-between"><span className="text-foreground/60">Events</span><span>{selectedNodeDetail.event_count || 0}</span></div>
+                    <div className="text-foreground/60 break-words">Evidence: {(selectedNodeDetail.event_ids || []).slice(0, 5).join(', ') || 'none'}</div>
+                  </div>
+                )}
                 <button 
                   onClick={() => {
                     setSearchEntity(selectedNodeData.id);
@@ -246,6 +328,24 @@ export const AttackGraphView = () => {
                 >
                   Expand Neighborhood
                 </button>
+              </div>
+            </motion.div>
+          )}
+          {selectedEdgeData && (
+            <motion.div
+              initial={{ opacity: 0, x: 20 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 20 }}
+              className="absolute top-4 right-4 w-72 bg-surface/90 backdrop-blur-xl border border-border/50 rounded-xl p-5 shadow-2xl z-20"
+            >
+              <h3 className="text-xs font-mono text-foreground/60 uppercase tracking-widest mb-4 flex items-center gap-2"><Link2 className="w-4 h-4" /> Relationship Evidence</h3>
+              <div className="space-y-3 text-xs font-mono">
+                <div><span className="text-foreground/60">Relationship</span><div className="text-foreground mt-1">{selectedEdgeData.relationship || selectedEdgeData.relation || 'associated_with'}</div></div>
+                <div><span className="text-foreground/60">From</span><div className="text-foreground mt-1 break-all">{selectedEdgeData.source || selectedEdgeData.source_id}</div></div>
+                <div><span className="text-foreground/60">To</span><div className="text-foreground mt-1 break-all">{selectedEdgeData.target || selectedEdgeData.target_id}</div></div>
+                <div><span className="text-foreground/60">Evidence events</span><div className="text-foreground mt-1 break-all">{(selectedEdgeData.event_ids || []).join(', ') || 'none recorded'}</div></div>
+                <div><span className="text-foreground/60">Origin</span><div className="text-foreground mt-1">{selectedEdgeData.properties?.relationship_origin || 'derived'}</div></div>
+                <div className="text-foreground/60">Relationship origin is heuristic unless the underlying event explicitly supports it.</div>
               </div>
             </motion.div>
           )}

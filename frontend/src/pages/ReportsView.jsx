@@ -4,18 +4,21 @@ import { FileText, Download, Shield, FileSearch, ShieldCheck, CheckCircle2, Aler
 import { motion, AnimatePresence } from 'framer-motion';
 
 export const ReportsView = () => {
-  const [alertId, setAlertId] = useState('');
+  const [targetType, setTargetType] = useState('alert');
+  const [targetId, setTargetId] = useState('');
   const [status, setStatus] = useState(null); // { type: 'loading'|'success'|'error', msg: '' }
   const [reportData, setReportData] = useState(null);
 
   const handleGenerate = async (e) => {
     e.preventDefault();
-    if (!alertId.trim()) return;
+    if (!targetId.trim()) return;
     
     setStatus({ type: 'loading', msg: 'Aggregating intelligence and compiling dossier...' });
     setReportData(null);
     try {
-      const res = await reportsAPI.generate(alertId.trim());
+      const res = targetType === 'incident'
+        ? await reportsAPI.generateForIncident(targetId.trim())
+        : await reportsAPI.generate(targetId.trim());
       setReportData(res.data);
       setStatus({ type: 'success', msg: `Dossier compiled successfully.` });
     } catch (err) {
@@ -24,9 +27,24 @@ export const ReportsView = () => {
     }
   };
 
-  const handleDownload = () => {
+  const handleDownload = async () => {
     if (!reportData) return;
-    window.open(`/api/reports/${reportData.report_id}/download`, '_blank');
+    try {
+      setStatus({ type: 'loading', msg: 'Preparing PDF download...' });
+      const response = await reportsAPI.download(reportData.report_id);
+      const url = window.URL.createObjectURL(response.data);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${reportData.report_id}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+      setStatus({ type: 'success', msg: 'Dossier compiled successfully.' });
+    } catch (err) {
+      console.error(err);
+      setStatus({ type: 'error', msg: 'PDF download failed. Verify demo access and report availability.' });
+    }
   };
 
   return (
@@ -51,19 +69,23 @@ export const ReportsView = () => {
         
         <form onSubmit={handleGenerate} className="flex flex-col md:flex-row gap-4 mb-10">
           <div className="flex-1 relative">
-            <FileSearch className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-foreground/60" />
+              <FileSearch className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-foreground/60" />
             <input 
               type="text" 
-              placeholder="Enter Target Alert ID (e.g. ALT-12345)" 
-              value={alertId}
-              onChange={(e) => setAlertId(e.target.value)}
+              placeholder={targetType === 'incident' ? 'Enter Incident ID (e.g. INC-12345)' : 'Enter Target Alert ID (e.g. ALT-12345)'}
+              value={targetId}
+              onChange={(e) => setTargetId(e.target.value)}
               className="w-full bg-surface border border-border/60 rounded-xl py-4 pl-12 pr-4 text-sm text-foreground placeholder-gray-500 focus:outline-none focus:border-primary/50 font-mono transition-all"
               disabled={status?.type === 'loading'}
             />
           </div>
+          <select value={targetType} onChange={(e) => setTargetType(e.target.value)} disabled={status?.type === 'loading'} className="rounded-xl border border-border/60 bg-surface px-3 py-2 text-xs font-mono uppercase tracking-widest text-foreground">
+            <option value="alert">Alert</option>
+            <option value="incident">Incident</option>
+          </select>
           <button 
             type="submit"
-            disabled={status?.type === 'loading' || !alertId.trim()}
+            disabled={status?.type === 'loading' || !targetId.trim()}
             className="px-8 py-4 bg-primary text-white rounded-xl font-bold tracking-widest text-xs uppercase hover:bg-primary/90 transition-all shadow-[0_0_20px_rgba(59,130,246,0.3)] hover:shadow-[0_0_30px_rgba(59,130,246,0.5)] disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 font-mono"
           >
             {status?.type === 'loading' ? (

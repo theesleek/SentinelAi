@@ -21,6 +21,8 @@ def test_ingest_auth_csv_success(client: TestClient):
     assert body["total_records"] == 3
     assert body["ingested_count"] == 3
     assert body["failed_count"] == 0
+    assert len(body["event_ids"]) == 3
+    assert body["duplicate_count"] == 0
     assert len(body["sample_events"]) == 3
 
     # Check normalization of first sample event
@@ -95,6 +97,14 @@ def test_ingest_header_only_file(client: TestClient):
     assert "no data records" in response.json()["detail"].lower()
 
 
+def test_ingest_rejects_upload_over_limit(client: TestClient, monkeypatch):
+    monkeypatch.setenv("MAX_UPLOAD_SIZE_MB", "1")
+    payload = {"file": ("large.csv", io.BytesIO(b"x" * (1024 * 1024 + 1)), "text/csv")}
+    response = client.post("/ingest", files=payload)
+    assert response.status_code == 413
+    assert "1 MB" in response.json()["detail"]
+
+
 def test_get_events_endpoint(client: TestClient):
     """Test retrieving stored events via GET /events."""
     csv_data = (
@@ -112,3 +122,50 @@ def test_get_events_endpoint(client: TestClient):
     user_ids = [e["user_id"] for e in events]
     assert "user_alpha" in user_ids
     assert "user_beta" in user_ids
+
+
+def test_ingest_duplicate_event_ids_are_reported_without_overwriting(client: TestClient):
+    csv_data = (
+        "event_id,timestamp,user_id,event_type,risk_score\n"
+        "evt-duplicate-api,2026-01-01T00:00:00Z,original-user,login,10\n"
+    )
+    first = client.post(
+        "/ingest",
+        files={"file": ("first.csv", io.BytesIO(csv_data.encode()), "text/csv")},
+    )
+    second = client.post(
+        "/ingest",
+        files={
+            "file": (
+                "second.csv",
+                io.BytesIO(csv_data.replace("original-user", "replacement-user").encode()),
+                "text/csv",
+            )
+        },
+    )
+
+    assert first.status_code == 201
+    assert second.status_code == 201
+    assert second.json()["ingested_count"] == 0
+    assert second.json()["duplicate_count"] == 1
+    events = client.get("/events?limit=10").json()
+    stored = next(event for event in events if event["event_id"] == "evt-duplicate-api")
+    assert stored["user_id"] == "original-user"
+
+
+def test_ingest_reports_invalid_explicit_values_as_row_errors(client: TestClient):
+    csv_data = (
+        "event_id,timestamp,user_id,amount,risk_score\n"
+        "evt-invalid,not-a-timestamp,user-invalid,not-a-number,not-a-score\n"
+    )
+    response = client.post(
+        "/ingest",
+        files={"file": ("invalid.csv", io.BytesIO(csv_data.encode()), "text/csv")},
+    )
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["status"] == "failed"
+    assert body["ingested_count"] == 0
+    assert body["failed_count"] == 1
+    assert "Invalid timestamp" in body["errors"][0]

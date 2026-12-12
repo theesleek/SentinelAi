@@ -16,21 +16,38 @@ class CopilotService:
         self.provider = provider or GroqProvider(config=self.config)
         self.context_builder = ContextBuilder()
 
+    @staticmethod
+    def _local_evidence_summary(context: dict) -> str:
+        evidence = context.get("evidence", [])[:8]
+        if not evidence:
+            return "Available data is insufficient to answer this query."
+        lines = ["Structured evidence was retrieved, but the language provider is unavailable:"]
+        for item in evidence:
+            lines.append(f"- {item.get('record_id')}: {item.get('summary')}")
+        return "\n".join(lines)
+
     def query(self, request: CopilotQueryRequest, db_path: Optional[str] = None) -> CopilotResponse:
         try:
             # 1. Build Context
-            context = self.context_builder.build_context(request.query, db_path=db_path)
+            history = [message.model_dump(mode="json") for message in request.history[-8:]]
+            context = self.context_builder.build_context(
+                request.query,
+                db_path=db_path,
+                history=history,
+            )
             intent = context.pop("intent", "UNKNOWN")
             
             if intent == "GREETING":
                 return CopilotResponse(
                     status="success",
                     answer="Hello. I’m the SentinelAI X Security Copilot. I can analyze alerts, risk scores, behavioral anomalies, attack-graph relationships, explainability results, and incident context from the available SentinelAI X data.",
-                    confidence="HIGH",
-                    context_status="NO_SECURITY_QUERY"
+                    confidence="UNASSESSED",
+                    context_status="NO_SECURITY_QUERY",
+                    provider_status="NOT_REQUESTED",
                 )
             
             sources = context.pop("sources", [])
+            evidence = context.get("evidence", [])
             
             if intent == "SECURITY_OVERVIEW":
                 alert_ids = [a.get("alert_id") for a in context.get("top_alerts", [])]
@@ -42,16 +59,32 @@ class CopilotService:
                 event_ids = [e.get("event_id") for e in context.get("events", []) if "event_id" in e]
                 entity_ids = [e.get("entity_id") for e in context.get("entities", [])]
                 graph_paths = context.get("graph_paths", [])
+
+            incident_ids = [
+                item.get("incident_id")
+                for item in context.get("incidents", [])
+                if item.get("incident_id")
+            ]
             
             # Detect if empty context
-            is_empty = not alert_ids and not event_ids and not entity_ids and not graph_paths and intent != "SECURITY_OVERVIEW"
+            is_empty = (
+                not alert_ids
+                and not event_ids
+                and not entity_ids
+                and not incident_ids
+                and not graph_paths
+                and not evidence
+                and intent != "SECURITY_OVERVIEW"
+            )
             
             if is_empty:
                 return CopilotResponse(
                     status="success",
                     answer="Available data is insufficient to answer this query.",
                     confidence="LOW",
-                    context_status="INSUFFICIENT_CONTEXT"
+                    context_status="INSUFFICIENT_CONTEXT",
+                    provider_status="NOT_REQUESTED",
+                    sources=sources,
                 )
                 
             # Convert context dictionary to formatted string
@@ -68,23 +101,50 @@ class CopilotService:
             return CopilotResponse(
                 status="success",
                 answer=answer,
-                confidence="HIGH",
+                confidence="UNASSESSED",
                 context_status="CONTEXT_AVAILABLE",
                 sources=sources,
                 relevant_alert_ids=alert_ids,
                 relevant_event_ids=event_ids,
                 relevant_entity_ids=entity_ids,
-                relevant_graph_paths=graph_paths
+                relevant_incident_ids=incident_ids,
+                relevant_graph_paths=graph_paths,
+                evidence=evidence,
+                provider_status="AVAILABLE",
             )
             
         except ValueError as e:
             logger.warning(f"Copilot Configuration Error: {e}")
-            return CopilotResponse(status="error", answer="", error_message=str(e))
+            return CopilotResponse(
+                status="error",
+                answer=self._local_evidence_summary(locals().get("context", {})),
+                context_status="CONTEXT_AVAILABLE" if locals().get("context") else None,
+                sources=locals().get("sources", []),
+                evidence=locals().get("evidence", []),
+                provider_status="NOT_CONFIGURED",
+                error_message=str(e),
+            )
         except RuntimeError as e:
             logger.error(f"Copilot Provider Error: {e}")
-            return CopilotResponse(status="error", answer="", error_message=str(e))
+            return CopilotResponse(
+                status="error",
+                answer=self._local_evidence_summary(locals().get("context", {})),
+                context_status="CONTEXT_AVAILABLE" if locals().get("context") else None,
+                sources=locals().get("sources", []),
+                evidence=locals().get("evidence", []),
+                provider_status="UNAVAILABLE",
+                error_message=str(e),
+            )
         except Exception as e:
             logger.error(f"Unexpected Copilot Error: {e}")
-            return CopilotResponse(status="error", answer="", error_message="An internal error occurred while processing the Copilot query.")
+            return CopilotResponse(
+                status="error",
+                answer=self._local_evidence_summary(locals().get("context", {})),
+                context_status="CONTEXT_AVAILABLE" if locals().get("context") else None,
+                sources=locals().get("sources", []),
+                evidence=locals().get("evidence", []),
+                provider_status="ERROR",
+                error_message="An internal error occurred while processing the Copilot query.",
+            )
 
 default_copilot_service = CopilotService()

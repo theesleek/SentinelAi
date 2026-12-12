@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { copilotAPI } from '../services/api';
-import { MessageSquare, Send, ShieldAlert, User, Cpu, Database, ChevronRight, CheckCircle2 } from 'lucide-react';
+import { MessageSquare, Send, User, Cpu, Database, Copy, Trash2, ExternalLink } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import ReactMarkdown from 'react-markdown';
 
@@ -8,12 +8,13 @@ export const CopilotView = () => {
   const [messages, setMessages] = useState([
     { 
       role: 'assistant', 
-      content: 'System initialized. I am the SentinelAI X Security Copilot. I have context on active alerts, attack paths, and behavioral models. What would you like to investigate?',
+      content: 'I can help investigate data available to SentinelAI X. Ask about an event, alert, entity, or graph relationship; responses depend on retrieved context and configured Groq access.',
       contextStatus: 'INITIALIZED'
     }
   ]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [copiedIndex, setCopiedIndex] = useState(null);
   const scrollRef = useRef(null);
 
   useEffect(() => {
@@ -27,19 +28,27 @@ export const CopilotView = () => {
     if (!input.trim() || loading) return;
 
     const userMsg = input.trim();
+    const history = messages
+      .filter((message) => message.role === 'user' || message.role === 'assistant')
+      .slice(-8)
+      .map(({ role, content }) => ({ role, content }));
     setMessages(prev => [...prev, { role: 'user', content: userMsg }]);
     setInput('');
     setLoading(true);
 
     try {
-      const res = await copilotAPI.query(userMsg);
-      const answer = res.data.status === 'error' ? `> **ERROR:** ${res.data.error_message}` : (res.data.answer || "No response received.");
+      const res = await copilotAPI.query(userMsg, history);
+      const answer = res.data.status === 'error'
+        ? `${res.data.answer || ''}\n\n> **PROVIDER:** ${res.data.error_message || 'Copilot provider unavailable.'}`.trim()
+        : (res.data.answer || "No response received.");
       
       const newAssistantMsg = {
         role: 'assistant',
         content: answer,
         contextStatus: res.data.context_status,
-        sources: res.data.sources || []
+        sources: res.data.sources || [],
+        evidence: res.data.evidence || [],
+        providerStatus: res.data.provider_status,
       };
       
       setMessages(prev => [...prev, newAssistantMsg]);
@@ -48,6 +57,25 @@ export const CopilotView = () => {
       setMessages(prev => [...prev, { role: 'assistant', content: '> **SYSTEM ERROR:** Connection to Copilot API failed.' }]);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const clearConversation = () => {
+    setMessages([{
+      role: 'assistant',
+      content: 'Conversation cleared. Ask about an event, alert, entity, or graph relationship.',
+      contextStatus: 'INITIALIZED'
+    }]);
+    setCopiedIndex(null);
+  };
+
+  const copyMessage = async (content, index) => {
+    try {
+      await navigator.clipboard.writeText(content);
+      setCopiedIndex(index);
+      window.setTimeout(() => setCopiedIndex(null), 1500);
+    } catch (err) {
+      console.error('Could not copy Copilot response', err);
     }
   };
 
@@ -70,8 +98,11 @@ export const CopilotView = () => {
           <span className="font-mono text-sm tracking-widest text-foreground uppercase">AI Security Copilot</span>
         </div>
         <div className="flex items-center gap-2 font-mono text-[10px] text-foreground/60 uppercase tracking-widest">
-          <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span>
-          Groq Inference Active
+          <span className="w-2 h-2 rounded-full bg-amber-400"></span>
+          Analyst-assisted · availability depends on backend configuration
+          <button type="button" onClick={clearConversation} className="ml-3 inline-flex items-center gap-1 rounded border border-border/50 px-2 py-1 hover:text-foreground" title="Clear conversation">
+            <Trash2 className="w-3 h-3" /> Clear
+          </button>
         </div>
       </div>
 
@@ -124,12 +155,30 @@ export const CopilotView = () => {
                     ))}
                   </div>
                 )}
+
+                {msg.role === 'assistant' && msg.evidence && msg.evidence.length > 0 && (
+                  <div className="mt-4 space-y-2">
+                    <div className="text-[10px] font-mono text-foreground/60 uppercase tracking-widest">Retrieved evidence</div>
+                    {msg.evidence.slice(0, 8).map((item, i) => (
+                      <div key={`${item.record_id || 'evidence'}-${i}`} className="flex items-start gap-2 rounded border border-white/5 bg-black/20 p-2 text-xs">
+                        <ExternalLink className="mt-0.5 h-3 w-3 shrink-0 text-primary" />
+                        <div><div className="font-mono text-foreground/80">{item.record_id}</div><div className="text-foreground/60">{item.summary}</div></div>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 
                 {msg.role === 'assistant' && msg.contextStatus && msg.contextStatus !== 'INITIALIZED' && (
-                  <div className="mt-3 flex items-center">
+                  <div className="mt-3 flex items-center justify-between gap-3">
                     <span className={`text-[10px] font-mono uppercase tracking-widest px-2 py-0.5 rounded border ${getStatusColor(msg.contextStatus)}`}>
                       {msg.contextStatus.replace(/_/g, ' ')}
                     </span>
+                    <div className="flex items-center gap-2">
+                      {msg.providerStatus && <span className="text-[10px] font-mono text-foreground/50">Provider: {msg.providerStatus}</span>}
+                      <button type="button" onClick={() => copyMessage(msg.content, idx)} className="inline-flex items-center gap-1 text-[10px] text-foreground/60 hover:text-foreground" title="Copy response">
+                        <Copy className="w-3 h-3" /> {copiedIndex === idx ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>

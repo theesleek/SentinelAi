@@ -73,8 +73,13 @@ export const LandingPage = () => {
           </motion.h1>
           
           <motion.p variants={itemVariants} className="text-lg md:text-2xl text-foreground/70 max-w-3xl mx-auto mb-14 font-light tracking-wide leading-relaxed">
-            Autonomous threat detection, behavioral intelligence, risk analysis, attack graphs, and explainable AI combined into one command center.
+            Analyst-guided security analysis, behavioral risk indicators, investigation graphs, and contextual AI in one workspace.
           </motion.p>
+          <p className="mb-8 max-w-3xl rounded-lg border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-foreground/80">
+            Demonstration platform. The optional CIC-IDS2017 BENIGN-vs-DDoS model is experimental,
+            has unverified source provenance, and has not been validated on an independent capture.
+            Do not use it for production detection or automated response.
+          </p>
           
           <motion.div variants={itemVariants} className="flex flex-col sm:flex-row gap-6 items-center justify-center">
             <motion.button

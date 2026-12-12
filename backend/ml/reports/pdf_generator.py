@@ -1,4 +1,5 @@
 import os
+from xml.sax.saxutils import escape
 from reportlab.lib.pagesizes import letter
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
@@ -6,7 +7,11 @@ from reportlab.lib import colors
 from backend.app.models import IncidentReport
 
 # Output directory for generated reports
-REPORTS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__)))), "reports_output")
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
+REPORTS_DIR = os.getenv(
+    "SENTINEL_REPORTS_DIR",
+    os.path.join(_PROJECT_ROOT, "reports_output")
+)
 
 def ensure_reports_dir():
     if not os.path.exists(REPORTS_DIR):
@@ -46,16 +51,17 @@ def build_pdf(report: IncidentReport) -> str:
     
     # Title & Header
     elements.append(Paragraph(f"SentinelAI X Incident Report", title_style))
-    elements.append(Paragraph(f"<b>Report ID:</b> {report.report_id}", normal_style))
-    elements.append(Paragraph(f"<b>Generated At:</b> {report.generated_at.strftime('%Y-%m-%d %H:%M:%S')} UTC", normal_style))
+    safe = lambda value: escape(str(value))
+    elements.append(Paragraph(f"<b>Report ID:</b> {safe(report.report_id)}", normal_style))
+    elements.append(Paragraph(f"<b>Generated At:</b> {safe(report.generated_at.strftime('%Y-%m-%d %H:%M:%S'))} UTC", normal_style))
     elements.append(Spacer(1, 12))
     
     # Metadata Table
     data = [
-        ["Alert ID", report.alert_id],
-        ["Primary Entity", report.primary_entity],
-        ["Severity", report.severity],
-        ["Risk Score", f"{report.risk_score:.2f}"]
+        ["Alert ID", safe(report.alert_id)],
+        ["Primary Entity", safe(report.primary_entity)],
+        ["Severity", safe(report.severity)],
+        ["Risk Score", safe(f"{report.risk_score:.2f}")]
     ]
     t = Table(data, colWidths=[150, 300])
     t.setStyle(TableStyle([
@@ -72,14 +78,14 @@ def build_pdf(report: IncidentReport) -> str:
     
     # Executive Summary
     elements.append(Paragraph("Executive Summary", heading_style))
-    elements.append(Paragraph(report.executive_summary, normal_style))
+    elements.append(Paragraph(safe(report.executive_summary), normal_style))
     
     # Findings
     def add_section(title, lines):
         if lines:
             elements.append(Paragraph(title, heading_style))
             for line in lines:
-                elements.append(Paragraph(f"• {line}", normal_style))
+                elements.append(Paragraph(f"• {safe(line)}", normal_style))
     
     add_section("Detection Findings", report.detection_findings)
     add_section("Behavioral Findings", report.behavioral_findings)
@@ -91,7 +97,7 @@ def build_pdf(report: IncidentReport) -> str:
         elements.append(Paragraph("No relevant graph information was available.", normal_style))
     else:
         for finding in report.attack_graph_findings:
-            elements.append(Paragraph(f"• {finding}", normal_style))
+            elements.append(Paragraph(f"• {safe(finding)}", normal_style))
             
     # Explainability
     add_section("Explainability Findings", report.explainability_findings)
@@ -104,9 +110,9 @@ def build_pdf(report: IncidentReport) -> str:
         tl_data = [["Time (UTC)", "Type", "Description"]]
         for t_evt in report.timeline:
             tl_data.append([
-                t_evt.timestamp.strftime('%Y-%m-%d %H:%M:%S'),
-                t_evt.event_type,
-                t_evt.description
+                safe(t_evt.timestamp.strftime('%Y-%m-%d %H:%M:%S')),
+                safe(t_evt.event_type),
+                safe(t_evt.description)
             ])
         tl_t = Table(tl_data, colWidths=[110, 80, 260])
         tl_t.setStyle(TableStyle([
@@ -127,11 +133,11 @@ def build_pdf(report: IncidentReport) -> str:
     else:
         for act in report.response_actions:
             elements.append(Paragraph(
-                f"<b>{act['action_type']}</b> - Status: {act['status']} (Simulated: {act['simulated']})",
+                f"<b>{safe(act['action_type'])}</b> - Status: {safe(act['status'])} (Simulated: {safe(act['simulated'])})",
                 normal_style
             ))
-            elements.append(Paragraph(f"<i>Target:</i> {act['target_entity']}", normal_style))
-            elements.append(Paragraph(f"<i>Reason:</i> {act['reason']}", normal_style))
+            elements.append(Paragraph(f"<i>Target:</i> {safe(act['target_entity'])}", normal_style))
+            elements.append(Paragraph(f"<i>Reason:</i> {safe(act['reason'])}", normal_style))
             elements.append(Spacer(1, 5))
             
     # Limitations

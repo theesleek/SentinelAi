@@ -1,5 +1,6 @@
 import csv
 import io
+import math
 import re
 import uuid
 from datetime import datetime, timezone
@@ -60,7 +61,8 @@ def parse_timestamp(value: Any) -> datetime:
     except ValueError:
         pass
 
-    # Use flexible date_parser
+    # Use flexible date_parser. An explicitly supplied invalid timestamp is a
+    # row error; silently replacing it with "now" destroys event chronology.
     try:
         dt = date_parser.parse(val_str)
         if dt.tzinfo is None:
@@ -69,7 +71,7 @@ def parse_timestamp(value: Any) -> datetime:
             dt = dt.astimezone(timezone.utc)
         return dt
     except Exception:
-        return datetime.now(timezone.utc)
+        raise ValueError(f"Invalid timestamp: {value!r}")
 
 
 def parse_amount(value: Any) -> Optional[float]:
@@ -78,9 +80,12 @@ def parse_amount(value: Any) -> Optional[float]:
         return None
     try:
         val_str = str(value).replace("$", "").replace("₹", "").replace("€", "").replace(",", "").strip()
-        return float(val_str)
+        result = float(val_str)
+        if not math.isfinite(result):
+            raise ValueError
+        return result
     except (ValueError, TypeError):
-        return None
+        raise ValueError(f"Invalid amount: {value!r}")
 
 
 def map_columns_to_canonical(headers: List[str]) -> Dict[str, str]:
@@ -141,6 +146,13 @@ def normalize_record(
 
     # Parse risk_score
     risk_score = canonical_data.get("risk_score", 0.0)
+    if risk_score not in (None, ""):
+        try:
+            risk_score = float(risk_score)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid risk_score: {risk_score!r}") from exc
+        if not math.isfinite(risk_score) or not 0.0 <= risk_score <= 100.0:
+            raise ValueError(f"risk_score must be between 0 and 100: {risk_score!r}")
 
     # Parse severity
     severity_val = canonical_data.get("severity", "INFO")
@@ -196,6 +208,8 @@ def process_csv_content(
         if not any(v.strip() for v in row.values() if isinstance(v, str)):
             continue
         try:
+            if None in row:
+                raise ValueError("row contains more fields than the CSV header")
             event = normalize_record(row, column_mapping, default_source=default_source)
             events.append(event)
         except Exception as e:

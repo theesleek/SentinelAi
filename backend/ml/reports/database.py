@@ -12,6 +12,7 @@ def init_reports_db(db_path: str = DEFAULT_DB_PATH):
             CREATE TABLE IF NOT EXISTS incident_reports (
                 report_id TEXT PRIMARY KEY,
                 alert_id TEXT,
+                incident_id TEXT,
                 generated_at TEXT,
                 title TEXT,
                 severity TEXT,
@@ -20,6 +21,10 @@ def init_reports_db(db_path: str = DEFAULT_DB_PATH):
                 full_json TEXT
             )
         """)
+        columns = {row["name"] for row in cursor.execute("PRAGMA table_info(incident_reports)").fetchall()}
+        if "incident_id" not in columns:
+            cursor.execute("ALTER TABLE incident_reports ADD COLUMN incident_id TEXT")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_incident_reports_incident ON incident_reports(incident_id)")
         conn.commit()
 
 def save_report(report: IncidentReport, db_path: str = DEFAULT_DB_PATH):
@@ -28,11 +33,12 @@ def save_report(report: IncidentReport, db_path: str = DEFAULT_DB_PATH):
         cursor = conn.cursor()
         cursor.execute("""
             INSERT OR REPLACE INTO incident_reports
-            (report_id, alert_id, generated_at, title, severity, risk_score, filepath, full_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            (report_id, alert_id, incident_id, generated_at, title, severity, risk_score, filepath, full_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             report.report_id,
             report.alert_id,
+            report.incident_id,
             report.generated_at.isoformat(),
             report.title,
             report.severity,

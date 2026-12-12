@@ -1,177 +1,363 @@
 import re
-from typing import Dict, Any, List, Optional
-import json
+from typing import Dict, Any, Iterable, List, Optional
 
-from backend.app.database import get_event_by_id, get_all_entity_ids, get_all_events
+from backend.app.database import (
+    get_event_by_id,
+    get_all_investigation_entity_ids,
+    get_all_events,
+    get_events_by_entity,
+)
 from backend.ml.alerts.database import get_alert_by_id, get_alerts
+from backend.ml.incidents.database import get_incident_by_id
 from backend.ml.graph.service import default_graph_service
 from backend.ml.risk.service import default_risk_service
 from backend.ml.explain.service import default_explain_service
 from backend.app.models import ExplainRequest
 
+MAX_ALERTS = 8
+MAX_EVENTS = 12
+MAX_EVIDENCE = 32
+MAX_FIELD_LENGTH = 1200
+
 class ContextBuilder:
     """
-    Lightweight deterministic context retrieval.
-    Parses queries for specific IDs (alerts, entities, events) or keywords 
-    to fetch relevant structured data.
+    Bounded deterministic context retrieval.
+    Parses queries for identifiers, structured investigation intents, and
+    database-backed evidence. The result is safe to pass to an LLM because it
+    is bounded and explicitly remains evidence rather than instructions.
     """
     
-    def classify_intent(self, query: str) -> str:
-        q = query.lower().strip()
-        greetings = ["hi", "hello", "hey", "good morning", "good afternoon", "good evening"]
-        if q in greetings:
+    def classify_intent(
+        self,
+        query: str,
+        history: Optional[Iterable[Dict[str, Any]]] = None,
+        db_path: Optional[str] = None,
+    ) -> str:
+        history_text = [
+            str(item.get("content", ""))
+            for item in (history or [])
+            if isinstance(item, dict)
+        ]
+        combined = " ".join(history_text + [query])
+        q = re.sub(r"[\s\-_]+", " ", combined.lower().replace("'", "").strip())
+        current = re.sub(r"[\s\-_]+", " ", query.lower().replace("'", "").strip())
+        if current in {"hi", "hello", "hey", "good morning", "good afternoon", "good evening"}:
             return "GREETING"
-            
+
         overview_phrases = [
-            "what is happening", "what's going on", "tell me about this system", 
-            "give me an overview", "what's happening in security", 
-            "summarize the current situation", "what should i investigate", 
+            "what is happening", "whats going on", "what is going on", "what s going on", "tell me about this system",
+            "give me an overview", "what s happening in security",
+            "summarize the current situation", "what should i investigate",
             "what are the biggest risks", "show me the current threats",
-            "i want to know about this"
+            "i want to know about this",
         ]
         if any(phrase in q for phrase in overview_phrases):
             return "SECURITY_OVERVIEW"
-            
-        # Basic keyword classification for missing specific IDs but explicit intent
-        if "explain" in q and "alert" not in q and "event" not in q and "entity" not in q:
-             # Wait, usually explainability is for events, but keep it simple.
-             pass
 
-        ids = self.extract_ids(query)
+        ids = self.extract_ids(combined, db_path=db_path)
         if ids["alerts"]:
             return "ALERT_QUERY"
+        if ids["incidents"]:
+            return "INCIDENT_QUERY"
         if ids["events"]:
-            if "explain" in q:
-                return "EXPLAINABILITY_QUERY"
-            return "EVENT_QUERY"
-        if len(ids["entities"]) >= 2 and ("path" in q or "connect" in q or "graph" in q or "relationship" in q):
+            return "EXPLAINABILITY_QUERY" if "explain" in q or "why" in q else "EVENT_QUERY"
+        if len(ids["entities"]) >= 2 and any(
+            word in q for word in ("path", "connect", "graph", "relationship", "related", "host")
+        ):
             return "GRAPH_QUERY"
         if ids["entities"]:
             return "ENTITY_QUERY"
-            
+
+        if re.search(r"\b(top|highest|highest risk|critical|biggest|most risky)\b", current) and re.search(
+            r"\b(alert|alerts|risk|threat|threats)\b", current
+        ):
+            return "ALERT_QUERY"
+        if any(term in current for term in ("latest ingestion", "recent events", "new events", "what changed")):
+            return "RECENT_ACTIVITY"
+        if any(term in current for term in ("repeated", "related alerts", "suspicious activities", "cluster")):
+            return "CORRELATION_OVERVIEW"
+        if any(term in current for term in ("attack graph", "connected hosts", "relationships")):
+            return "GRAPH_QUERY"
         return "UNKNOWN"
     
-    def extract_ids(self, query: str) -> Dict[str, List[str]]:
-        # Regex for ALT-XXXXX
-        alert_ids = re.findall(r'ALT-[A-Z0-9]+', query.upper())
-        # Regex for evt-XXXXX
-        event_ids = re.findall(r'evt-[\w-]+', query)
-        
-        entity_ids = []
-        entity_ids.extend(re.findall(r'user_[\w-]+', query))
-        entity_ids.extend(re.findall(r'account_[\w-]+', query))
-        entity_ids.extend(re.findall(r'device_[\w-]+', query))
-        entity_ids.extend(re.findall(r'\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b', query))
-        
-        # Check against known entities
+    def extract_ids(self, query: str, db_path: Optional[str] = None) -> Dict[str, List[str]]:
+        alert_ids = sorted(set(re.findall(r"\bALT-[A-Z0-9]+\b", query.upper())))
+        incident_ids = sorted(set(re.findall(r"\bINC-[A-Z0-9]+\b", query.upper())))
+        event_ids = sorted(
+            set(match.lower() for match in re.findall(r"\b(?:evt|event)[-_][\w-]+\b", query, re.IGNORECASE))
+        )
+        entity_ids = set(
+            re.findall(
+                r"\b(?:user|account|device)[_:\-][\w@.\-]+|\b(?:\d{1,3}\.){3}\d{1,3}\b",
+                query,
+                re.IGNORECASE,
+            )
+        )
         try:
-            all_known = get_all_entity_ids()
-            for k in all_known:
-                if k.lower() in query.lower():
-                    entity_ids.append(k)
+            query_casefolded = query.casefold()
+            for known_id in get_all_investigation_entity_ids(db_path=db_path):
+                if known_id.casefold() in query_casefolded:
+                    entity_ids.add(known_id)
         except Exception:
+            # Explicit identifiers still work if the database is unavailable.
             pass
-        
         return {
-            "alerts": list(set(alert_ids)),
-            "events": list(set(event_ids)),
-            "entities": list(set(entity_ids))
+            "alerts": alert_ids,
+            "incidents": incident_ids,
+            "events": sorted(event_ids),
+            "entities": sorted(entity_ids),
         }
 
-    def build_context(self, query: str, db_path: Optional[str] = None) -> Dict[str, Any]:
-        intent = self.classify_intent(query)
-        
+    @staticmethod
+    def _bounded_value(value: Any, depth: int = 0) -> Any:
+        if depth > 2:
+            return "[truncated]"
+        if isinstance(value, str):
+            return value[:MAX_FIELD_LENGTH]
+        if isinstance(value, dict):
+            return {
+                str(key)[:80]: ContextBuilder._bounded_value(item, depth + 1)
+                for key, item in list(value.items())[:40]
+            }
+        if isinstance(value, list):
+            return [ContextBuilder._bounded_value(item, depth + 1) for item in value[:40]]
+        return value
+
+    @classmethod
+    def _dump(cls, model: Any) -> Dict[str, Any]:
+        return cls._bounded_value(model.model_dump(mode="json"))
+
+    @staticmethod
+    def _unique_append(items: List[Any], item: Any) -> None:
+        if item not in items:
+            items.append(item)
+
+    def _append_evidence(
+        self,
+        context: Dict[str, Any],
+        kind: str,
+        record_id: str,
+        summary: str,
+        source: str,
+    ) -> None:
+        if len(context["evidence"]) >= MAX_EVIDENCE:
+            return
+        self._unique_append(context["sources"], source)
+        context["evidence"].append({
+            "kind": kind,
+            "record_id": record_id,
+            "summary": self._bounded_value(summary),
+            "source": source,
+        })
+
+    def _append_event(
+        self,
+        context: Dict[str, Any],
+        event: Any,
+        db_path: Optional[str],
+        explain: bool = False,
+    ) -> None:
+        if not any(item.get("event_id") == event.event_id for item in context["events"]):
+            context["events"].append(self._dump(event))
+        self._append_evidence(
+            context,
+            "event",
+            event.event_id,
+            f"{event.event_type} from {event.source} at {event.timestamp.isoformat()}",
+            f"Event:{event.event_id}",
+        )
+        if explain:
+            explanation = default_explain_service.explain(
+                ExplainRequest(event_id=event.event_id),
+                db_path=db_path,
+            )
+            if explanation and explanation.status == "success":
+                context["explanations"].append(self._dump(explanation))
+                self._append_evidence(
+                    context,
+                    "explainability",
+                    event.event_id,
+                    explanation.explanation_summary,
+                    f"Explainability:{event.event_id}",
+                )
+
+    def _append_alert(self, context: Dict[str, Any], alert: Any, db_path: Optional[str]) -> None:
+        if any(item.get("alert_id") == alert.alert_id for item in context["alerts"]):
+            return
+        context["alerts"].append(self._dump(alert))
+        self._append_evidence(
+            context,
+            "alert",
+            alert.alert_id,
+            f"{alert.title}; severity={alert.severity.value}; risk_score={alert.risk_score}",
+            f"Alert:{alert.alert_id}",
+        )
+        for event_id in alert.related_event_ids[:MAX_EVENTS]:
+            event = get_event_by_id(event_id, db_path=db_path)
+            if event:
+                self._append_event(context, event, db_path)
+
+    def _append_incident(self, context: Dict[str, Any], incident: Any) -> None:
+        if any(item.get("incident_id") == incident.incident_id for item in context["incidents"]):
+            return
+        context["incidents"].append(self._dump(incident))
+        self._append_evidence(
+            context,
+            "incident",
+            incident.incident_id,
+            f"{incident.title}; status={incident.status.value}; severity={incident.severity.value}; risk_score={incident.risk_score}",
+            f"Incident:{incident.incident_id}",
+        )
+        for evidence in incident.evidence[:MAX_EVENTS]:
+            self._append_evidence(
+                context,
+                evidence.evidence_type.value.lower(),
+                evidence.record_id,
+                evidence.summary or "Linked incident evidence.",
+                f"IncidentEvidence:{incident.incident_id}:{evidence.evidence_id}",
+            )
+
+    def build_context(
+        self,
+        query: str,
+        db_path: Optional[str] = None,
+        history: Optional[Iterable[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        intent = self.classify_intent(query, history=history, db_path=db_path)
         if intent == "GREETING":
             return {"intent": "GREETING"}
-            
-        if intent == "SECURITY_OVERVIEW":
-            # 6. SECURITY OVERVIEW CONTEXT
-            alerts = get_alerts(limit=100, db_path=db_path)
-            critical = [a for a in alerts if a.severity == "CRITICAL"]
-            high = [a for a in alerts if a.severity == "HIGH"]
-            
-            top_alerts = get_alerts(severity="CRITICAL", limit=5, db_path=db_path)
-            if not top_alerts:
-                top_alerts = get_alerts(limit=5, db_path=db_path)
-            
-            events = get_all_events(limit=5, db_path=db_path)
-            graph_summary = {}
-            try:
-                graph_summary = default_graph_service.get_summary()
-            except Exception:
-                pass
-                
-            return {
-                "intent": "SECURITY_OVERVIEW",
-                "context_type": "security_overview",
-                "alert_stats": {
-                    "total_alerts": len(alerts),
-                    "critical_alerts": len(critical),
-                    "high_alerts": len(high)
-                },
-                "top_alerts": [a.model_dump(mode="json") for a in top_alerts],
-                "recent_events": [e.model_dump(mode="json") for e in events],
-                "graph_summary": graph_summary,
-                "behavior_summary": [],
-                "sources": ["SystemOverview"]
-            }
 
-        ids = self.extract_ids(query)
-        context = {
+        history_text = [
+            str(item.get("content", ""))
+            for item in (history or [])
+            if isinstance(item, dict)
+        ]
+        ids = self.extract_ids(" ".join(history_text + [query]), db_path=db_path)
+        context: Dict[str, Any] = {
             "intent": intent,
+            "context_type": "security_investigation",
             "alerts": [],
+            "incidents": [],
             "events": [],
             "entities": [],
             "graph_paths": [],
-            "sources": []
+            "graph_neighborhoods": [],
+            "explanations": [],
+            "evidence": [],
+            "sources": [],
         }
-        
-        # 1. Alerts
-        for alert_id in ids["alerts"]:
-            alert = get_alert_by_id(alert_id, db_path=db_path)
-            if alert:
-                context["alerts"].append(alert.model_dump(mode="json"))
-                context["sources"].append(f"Alert:{alert_id}")
-                
-        # 2. Keywords logic
-        if not ids["alerts"] and ("highest risk" in query.lower() or "critical" in query.lower()):
-            alerts = get_alerts(severity="CRITICAL", limit=5, db_path=db_path)
-            if not alerts:
-                alerts = get_alerts(limit=5, db_path=db_path) 
-            for a in alerts:
-                context["alerts"].append(a.model_dump(mode="json"))
-                context["sources"].append(f"Alert:{a.alert_id}")
-                
-        # 3. Events & Explainability
+
+        if intent in {"SECURITY_OVERVIEW", "ALERT_QUERY", "CORRELATION_OVERVIEW"}:
+            all_alerts = get_alerts(limit=100, db_path=db_path)
+            if intent == "ALERT_QUERY" and ids["alerts"]:
+                candidates = [get_alert_by_id(item, db_path=db_path) for item in ids["alerts"]]
+                selected_alerts = [item for item in candidates if item]
+            else:
+                selected_alerts = sorted(all_alerts, key=lambda item: item.risk_score, reverse=True)[:MAX_ALERTS]
+            for alert in selected_alerts:
+                self._append_alert(context, alert, db_path)
+            context["alert_stats"] = {
+                "total_alerts": len(all_alerts),
+                "critical_alerts": sum(item.severity.value == "CRITICAL" for item in all_alerts),
+                "high_alerts": sum(item.severity.value == "HIGH" for item in all_alerts),
+            }
+            context["top_alerts"] = context["alerts"][:MAX_ALERTS]
+            self._unique_append(context["sources"], "SystemOverview" if intent == "SECURITY_OVERVIEW" else "AlertIndex")
+
+        if ids["incidents"]:
+            candidates = [get_incident_by_id(item, db_path=db_path) for item in ids["incidents"]]
+            for incident in candidates:
+                if incident:
+                    self._append_incident(context, incident)
+                    for event_id in incident.event_ids[:MAX_EVENTS]:
+                        event = get_event_by_id(event_id, db_path=db_path)
+                        if event:
+                            self._append_event(context, event, db_path)
+
+        if intent in {"SECURITY_OVERVIEW", "RECENT_ACTIVITY"}:
+            recent_events = get_all_events(limit=MAX_EVENTS, db_path=db_path)
+            for event in recent_events:
+                self._append_event(context, event, db_path)
+            context["recent_events"] = context["events"][:MAX_EVENTS]
+
+        if intent == "CORRELATION_OVERVIEW":
+            context["correlation_note"] = (
+                "Alert grouping is based on persisted records and configured correlation rules; "
+                "it is not proof of a confirmed common root cause."
+            )
+
         for event_id in ids["events"]:
             event = get_event_by_id(event_id, db_path=db_path)
             if event:
-                context["events"].append(event.model_dump(mode="json"))
-                context["sources"].append(f"Event:{event_id}")
-                explain_resp = default_explain_service.explain(ExplainRequest(event_id=event_id), db_path=db_path)
-                if explain_resp and explain_resp.status == "success":
-                    context["events"].append({"explanation_for": event_id, "summary": explain_resp.explanation_summary})
-                    context["sources"].append(f"Explainability:{event_id}")
+                self._append_event(
+                    context,
+                    event,
+                    db_path,
+                    explain=(intent == "EXPLAINABILITY_QUERY" or "explain" in query.lower() or "why" in query.lower()),
+                )
 
-        # 4. Entities & Risk Assessments
         for entity_id in ids["entities"]:
             assessments = default_risk_service.assess_entity(entity_id, limit=5, db_path=db_path)
-            if assessments:
-                context["entities"].append({
-                    "entity_id": entity_id,
-                    "recent_risk_assessments": [a.model_dump(mode="json") for a in assessments]
-                })
-                context["sources"].append(f"RiskAssessment:{entity_id}")
-                
-        # 5. Graph Paths
-        if len(ids["entities"]) >= 2:
-            ent1, ent2 = ids["entities"][0], ids["entities"][1]
+            entity_events = get_events_by_entity(entity_id, limit=MAX_EVENTS, db_path=db_path)
+            if entity_events:
+                # Query-time upsert keeps the graph useful when events were
+                # loaded by a batch job or a test harness instead of /ingest.
+                default_graph_service.process_events(entity_events, db_path=db_path)
+            for event in entity_events:
+                self._append_event(context, event, db_path)
+            neighborhood = None
             try:
-                path = default_graph_service.find_path(ent1, ent2)
-                if path and "error" not in path:
-                    context["graph_paths"].append(path)
-                    context["sources"].append(f"GraphPath:{ent1}->{ent2}")
+                neighborhood = default_graph_service.get_neighborhood(entity_id, depth=2, db_path=db_path)
             except Exception:
                 pass
+            has_entity_evidence = bool(entity_events or assessments or (neighborhood and neighborhood.get("found")))
+            if not has_entity_evidence:
+                continue
+            context["entities"].append({
+                "entity_id": entity_id,
+                "recent_risk_assessments": [self._dump(item) for item in assessments],
+                "event_ids": [event.event_id for event in entity_events],
+            })
+            self._append_evidence(
+                context,
+                "entity",
+                entity_id,
+                f"Entity referenced by {len(entity_events)} persisted event(s).",
+                f"Entity:{entity_id}",
+            )
+            if assessments:
+                self._unique_append(context["sources"], f"RiskAssessment:{entity_id}")
+            if neighborhood and neighborhood.get("found"):
+                context["graph_neighborhoods"].append(self._bounded_value(neighborhood))
+                self._append_evidence(
+                    context,
+                    "graph",
+                    entity_id,
+                    f"Graph neighborhood contains {neighborhood.get('node_count', 0)} node(s) and {neighborhood.get('edge_count', 0)} edge(s).",
+                    f"GraphNeighborhood:{entity_id}",
+                )
+
+        if len(ids["entities"]) >= 2:
+            source_id, target_id = ids["entities"][:2]
+            try:
+                path = default_graph_service.find_path(source_id, target_id, db_path=db_path)
+                if path:
+                    context["graph_paths"].append(self._bounded_value(path))
+                    self._append_evidence(
+                        context,
+                        "graph_path",
+                        f"{source_id}->{target_id}",
+                        f"Path found={path.get('path_found', False)}; length={path.get('length', 0)}.",
+                        f"GraphPath:{source_id}->{target_id}",
+                    )
+            except Exception:
+                pass
+
+        if intent in {"SECURITY_OVERVIEW", "CORRELATION_OVERVIEW", "GRAPH_QUERY"}:
+            try:
+                context["graph_summary"] = self._bounded_value(default_graph_service.get_graph_summary(db_path=db_path))
+                self._unique_append(context["sources"], "GraphSummary")
+            except Exception:
+                context["graph_summary"] = {"status": "unavailable"}
 
         return context

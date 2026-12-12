@@ -2,7 +2,7 @@ import React, { useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { UploadCloud, CheckCircle2, AlertCircle, FileText, Activity, Terminal, ShieldCheck, Play, Box, LayoutDashboard, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ingestAPI, detectAPI, behaviorAPI, riskAPI, alertsAPI, graphAPI, dashboardAPI } from '../services/api';
+import { ingestAPI, detectAPI, behaviorAPI, riskAPI, alertsAPI, graphAPI, sampleAPI } from '../services/api';
 
 const INGEST_STAGES = [
   { id: 'upload', label: 'Upload & Parse', icon: UploadCloud },
@@ -88,40 +88,14 @@ export const IngestionView = () => {
     try {
       setErrorMsg(null);
       const filename = type === 'auth' ? 'sample_auth_logs.csv' : 'sample_upi_transactions.csv';
-      const response = await fetch(`/${filename}`); // assuming these are in public folder?
-      // Wait, the prompt says "First inspect the repository for existing: sample_auth_logs.csv... 
-      // The button should upload/process those files through the same real ingestion pipeline."
-      // If we don't have them in the public folder, we need an endpoint, OR we can fetch them via raw github URL or from a dedicated route.
-      // But it's better to fetch from the local server if they were mapped to /data, or I can just load a mock file blob if I can't reach them.
-      // Wait, let's just make a fetch request. If we can't find them in public, we can just send the filenames directly to a backend endpoint?
-      // "Upload/process those files through the same real ingestion pipeline."
-      // Actually, I can fetch from window.location.origin + '/data/synthetic/sample_auth_logs.csv' - Vite doesn't expose the root `data/` directory by default.
-      // Let's create a Blob from a static template if the fetch fails.
-      
-      let blob;
-      try {
-        // try reaching a public exposed file
-        const res = await fetch(`/${filename}`);
-        if(!res.ok) throw new Error("not in public");
-        blob = await res.blob();
-      } catch(e) {
-        // fallback to generating a basic CSV for the demo based on the requirements
-        let csvContent = "";
-        if (type === 'auth') {
-          csvContent = "event_id,timestamp,user_id,ip_address,action,status\n" +
-                       "e1,2026-09-20T10:00:00Z,user_1,192.168.1.1,login,success\n" +
-                       "e2,2026-09-20T10:05:00Z,user_1,10.0.0.5,login,failed\n";
-        } else {
-          csvContent = "transaction_id,timestamp,user_id,amount,merchant,status\n" +
-                       "tx1,2026-09-20T10:00:00Z,user_1,500,Amazon,success\n";
-        }
-        blob = new Blob([csvContent], { type: 'text/csv' });
-      }
-      
+      const response = await sampleAPI.download(filename);
+      const blob = response.data instanceof Blob
+        ? response.data
+        : new Blob([response.data], { type: 'text/csv' });
       const fileObj = new File([blob], filename, { type: 'text/csv' });
       setFile(fileObj);
     } catch (e) {
-      setErrorMsg("Could not load sample dataset.");
+      setErrorMsg(e.response?.data?.detail || "Could not load the repository sample dataset.");
     }
   };
 
@@ -140,10 +114,11 @@ export const IngestionView = () => {
       const ingestRes = await ingestAPI.uploadFile(file);
       stagesPassed.push('upload');
       collectedResults.ingested = ingestRes.data.ingested_count;
+      collectedResults.duplicates = ingestRes.data.duplicate_count || 0;
+      collectedResults.failed = ingestRes.data.failed_count || 0;
 
-      // Fetch event IDs to process
-      const eventsRes = await dashboardAPI.getEvents(200);
-      const eventIds = eventsRes.data.map(e => e.event_id);
+      // Continue the pipeline with exactly the records from this upload.
+      const eventIds = ingestRes.data.event_ids || [];
 
       // 2. Detect
       setActiveStage('detect');
@@ -162,15 +137,15 @@ export const IngestionView = () => {
 
       // 5. Graph
       setActiveStage('graph');
-      const graphRes = await graphAPI.update();
+      const graphRes = await graphAPI.update({ event_ids: eventIds, limit: Math.max(eventIds.length, 1) });
       stagesPassed.push('graph');
 
       // 6. Alerts
       setActiveStage('alert');
-      const alertRes = await alertsAPI.correlate();
+      const alertRes = await alertsAPI.correlate({ event_ids: eventIds, limit: Math.max(eventIds.length, 1) });
       stagesPassed.push('alert');
       collectedResults.alerts = alertRes.data.total_count;
-      collectedResults.graphNodes = graphRes.data.nodes_added;
+      collectedResults.graphNodes = graphRes.data.nodes_touched || 0;
 
       setResults(collectedResults);
       setPipelineState('success');
@@ -356,6 +331,14 @@ export const IngestionView = () => {
                   <div className="bg-black/30 border border-white/5 p-4 rounded-xl">
                     <div className="text-[10px] text-foreground/60 font-mono tracking-widest uppercase mb-1">Events Ingested</div>
                     <div className="text-2xl font-bold text-foreground font-mono">{results?.ingested || 0}</div>
+                  </div>
+                  <div className="bg-black/30 border border-white/5 p-4 rounded-xl">
+                    <div className="text-[10px] text-foreground/60 font-mono tracking-widest uppercase mb-1">Duplicates Skipped</div>
+                    <div className="text-2xl font-bold text-foreground font-mono">{results?.duplicates || 0}</div>
+                  </div>
+                  <div className="bg-black/30 border border-white/5 p-4 rounded-xl">
+                    <div className="text-[10px] text-foreground/60 font-mono tracking-widest uppercase mb-1">Graph Updates</div>
+                    <div className="text-2xl font-bold text-primary font-mono">{results?.graphNodes || 0}</div>
                   </div>
                   <div className="bg-black/30 border border-white/5 p-4 rounded-xl">
                     <div className="text-[10px] text-foreground/60 font-mono tracking-widest uppercase mb-1">Alerts Generated</div>

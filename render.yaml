@@ -1,0 +1,41 @@
+services:
+  - type: web
+    name: sentinelai-x-backend
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.lock.txt
+    startCommand: uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        value: llama-3.1-8b-instant
+      - key: SENTINEL_DB_PATH
+        value: /var/data/sentinelai.db
+      - key: SENTINEL_REPORTS_DIR
+        value: /var/data/reports
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: AUTH0_DOMAIN
+        sync: false
+      - key: AUTH0_AUDIENCE
+        sync: false
+      - key: SENTINEL_OPERATOR_SUBJECT
+        sync: false
+      - key: SENTINEL_DATA_ISOLATION_MODE
+        value: tenant
+      - key: SENTINEL_TENANT_DB_DIR
+        value: /var/data/tenants
+      - key: MAX_UPLOAD_SIZE_MB
+        value: 10
+      - key: MAX_REQUEST_SIZE_MB
+        value: 12
+      - key: SENTINEL_ENV
+        value: production
+    disk:
+      name: sentinelai-data
+      mountPath: /var/data
+      sizeGB: 1

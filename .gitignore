@@ -48,6 +48,7 @@ yarn-debug.log*
 yarn-error.log*
 .eslintcache
 frontend/dist/
+frontend/test-results/
 frontend/check_console.js
 frontend/check_playwright.js
 frontend/*.png
@@ -55,3 +56,6 @@ frontend/*.png
 # Reports and logs
 reports_output/
 *.log
+
+# Unapproved private CIC-IDS2017 artifact; deliver through a private artifact source.
+backend/ml/artifacts/cicids2017/

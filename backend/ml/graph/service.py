@@ -12,6 +12,7 @@ Responsibilities:
 """
 
 import logging
+from threading import RLock
 from typing import Any, Dict, List, Optional
 
 from backend.app.database import get_all_events
@@ -35,8 +36,39 @@ class GraphService:
     """
 
     def __init__(self) -> None:
-        self.graph = AttackGraph()
+        self.graphs: Dict[str, AttackGraph] = {}
+        self._initialized: set[str] = set()
+        self._locks: Dict[str, RLock] = {}
+        self._registry_lock = RLock()
         self.processor = GraphProcessor()
+
+    def _graph(self, db_path: Optional[str] = None) -> AttackGraph:
+        key = db_path or "__default__"
+        with self._registry_lock:
+            if key not in self.graphs:
+                self.graphs[key] = AttackGraph()
+                self._locks[key] = RLock()
+            if key not in self._initialized:
+                events = get_all_events(limit=5000, offset=0, db_path=db_path)
+                if events:
+                    self.processor.process_events(events, self.graphs[key])
+                self._initialized.add(key)
+        return self.graphs[key]
+
+    def _lock(self, db_path: Optional[str] = None) -> RLock:
+        self._graph(db_path)
+        return self._locks[db_path or "__default__"]
+
+    @property
+    def graph(self) -> AttackGraph:
+        """Backward-compatible default graph handle for direct service users."""
+        return self._graph()
+
+    @graph.setter
+    def graph(self, value: AttackGraph) -> None:
+        self.graphs["__default__"] = value
+        self._locks["__default__"] = RLock()
+        self._initialized.add("__default__")
 
     # ──────────────────────────────────────────────────────────────────────────
     # Graph population
@@ -45,19 +77,22 @@ class GraphService:
     def process_events(
         self,
         events: List[CanonicalEvent],
+        db_path: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Processes a list of CanonicalEvents into the graph (upsert semantics).
 
         Returns a summary dict suitable for API responses.
         """
-        n_nodes, n_edges = self.processor.process_events(events, self.graph)
+        with self._lock(db_path):
+            graph = self._graph(db_path)
+            n_nodes, n_edges = self.processor.process_events(events, graph)
         return {
             "status": "success",
             "events_processed": len(events),
             "nodes_touched": n_nodes,
             "edges_touched": n_edges,
-            "graph_summary": self.graph.summary(),
+            "graph_summary": graph.summary(),
         }
 
     def rebuild_from_db(
@@ -72,12 +107,22 @@ class GraphService:
         should complete before calling this.
         """
         logger.info("Rebuilding AttackGraph from SQLite...")
-        self.graph.clear()
-        events = get_all_events(limit=limit, offset=0, db_path=db_path)
-        result = self.process_events(events)
+        with self._lock(db_path):
+            graph = self._graph(db_path)
+            graph.clear()
+            self._initialized.add(db_path or "__default__")
+            events = get_all_events(limit=limit, offset=0, db_path=db_path)
+            n_nodes, n_edges = self.processor.process_events(events, graph)
+            result = {
+                "status": "success",
+                "events_processed": len(events),
+                "nodes_touched": n_nodes,
+                "edges_touched": n_edges,
+                "graph_summary": graph.summary(),
+            }
         logger.info(
-            f"AttackGraph rebuilt: {self.graph.node_count} nodes, "
-            f"{self.graph.edge_count} edges from {len(events)} events."
+            f"AttackGraph rebuilt: {graph.node_count} nodes, "
+            f"{graph.edge_count} edges from {len(events)} events."
         )
         return result
 
@@ -85,7 +130,7 @@ class GraphService:
     # Entity queries
     # ──────────────────────────────────────────────────────────────────────────
 
-    def get_entity(self, entity_id: str) -> Dict[str, Any]:
+    def get_entity(self, entity_id: str, db_path: Optional[str] = None) -> Dict[str, Any]:
         """
         Returns the node data for an entity.
 
@@ -93,67 +138,73 @@ class GraphService:
             {entity_id, entity_type, risk_score, severity, found, neighbors,
              first_seen, last_seen, event_ids, event_count}
         """
-        node = self.graph.get_entity(entity_id)
-        if node is None:
-            return {
-                "entity_id": entity_id,
-                "found": False,
-                "entity_type": None,
-                "risk_score": 0.0,
-                "neighbors": [],
-            }
-        # Immediate neighbors (depth=1 undirected)
-        nbh = self.graph.get_neighborhood(entity_id, depth=1, include_incoming=True)
-        neighbor_ids = [n["entity_id"] for n in nbh.get("neighbors", [])]
-        result = node.to_dict()
-        result["found"] = True
-        result["neighbors"] = neighbor_ids
-        return result
+        with self._lock(db_path):
+            graph = self._graph(db_path)
+            node = graph.get_entity(entity_id)
+            if node is None:
+                return {
+                    "entity_id": entity_id,
+                    "found": False,
+                    "entity_type": None,
+                    "risk_score": 0.0,
+                    "neighbors": [],
+                }
+            nbh = graph.get_neighborhood(entity_id, depth=1, include_incoming=True)
+            neighbor_ids = [n["entity_id"] for n in nbh.get("neighbors", [])]
+            result = node.to_dict()
+            result["found"] = True
+            result["neighbors"] = neighbor_ids
+            return result
 
     def get_neighborhood(
         self,
         entity_id: str,
         depth: int = 1,
+        db_path: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Returns the ego-network of an entity up to `depth` hops."""
-        return self.graph.get_neighborhood(entity_id, depth=depth, include_incoming=True)
+        with self._lock(db_path):
+            return self._graph(db_path).get_neighborhood(entity_id, depth=depth, include_incoming=True)
 
-    def get_centrality(self, entity_id: str) -> Dict[str, Any]:
+    def get_centrality(self, entity_id: str, db_path: Optional[str] = None) -> Dict[str, Any]:
         """
         Returns degree and betweenness centrality for a single entity.
 
         Centrality values are computed on the undirected projection of the
         graph and are normalized to [0, 1].
         """
-        node = self.graph.get_entity(entity_id)
-        if node is None:
+        with self._lock(db_path):
+            graph = self._graph(db_path)
+            node = graph.get_entity(entity_id)
+            if node is None:
+                return {
+                    "entity_id": entity_id,
+                    "found": False,
+                    "degree_centrality": 0.0,
+                    "betweenness_centrality": 0.0,
+                }
+            deg = graph.degree_centrality(entity_id).get(entity_id, 0.0)
+            btw = graph.betweenness_centrality(entity_id).get(entity_id, 0.0)
             return {
                 "entity_id": entity_id,
-                "found": False,
-                "degree_centrality": 0.0,
-                "betweenness_centrality": 0.0,
+                "found": True,
+                "entity_type": node.entity_type.value,
+                "degree_centrality": round(deg, 6),
+                "betweenness_centrality": round(btw, 6),
+                "graph_node_count": graph.node_count,
+                "disclaimer": (
+                    "Centrality is computed on the undirected projection of the graph "
+                    "and is normalized to [0, 1].  Higher betweenness indicates this "
+                    "entity appears frequently on shortest paths."
+                ),
             }
-        deg = self.graph.degree_centrality(entity_id).get(entity_id, 0.0)
-        btw = self.graph.betweenness_centrality(entity_id).get(entity_id, 0.0)
-        return {
-            "entity_id": entity_id,
-            "found": True,
-            "entity_type": node.entity_type.value,
-            "degree_centrality": round(deg, 6),
-            "betweenness_centrality": round(btw, 6),
-            "graph_node_count": self.graph.node_count,
-            "disclaimer": (
-                "Centrality is computed on the undirected projection of the graph "
-                "and is normalized to [0, 1].  Higher betweenness indicates this "
-                "entity appears frequently on shortest paths."
-            ),
-        }
 
     def find_path(
         self,
         source_id: str,
         target_id: str,
         risk_threshold: float = DEFAULT_SUSPICIOUS_RISK_THRESHOLD,
+        db_path: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Finds the shortest path between two entities and evaluates it for
@@ -163,12 +214,14 @@ class GraphService:
             source_id, target_id, path_found, path, length,
             suspicious_paths (heuristic), disclaimer.
         """
-        path = self.graph.find_path(source_id, target_id, use_directed=False)
-        suspicious = self.graph.find_suspicious_paths(
-            source_id, target_id,
-            risk_threshold=risk_threshold,
-            cutoff=6,
-        )
+        with self._lock(db_path):
+            graph = self._graph(db_path)
+            path = graph.find_path(source_id, target_id, use_directed=False)
+            suspicious = graph.find_suspicious_paths(
+                source_id, target_id,
+                risk_threshold=risk_threshold,
+                cutoff=6,
+            )
         # Filter to only paths that are suspicious for the suspicious_paths field
         suspicious_only = [p for p in suspicious if p["is_suspicious"]]
 
@@ -188,11 +241,12 @@ class GraphService:
             ),
         }
 
-    def get_graph_summary(self) -> Dict[str, Any]:
+    def get_graph_summary(self, db_path: Optional[str] = None) -> Dict[str, Any]:
         """Returns a summary of the current graph state."""
-        summary = self.graph.summary()
-        summary["status"] = "success"
-        return summary
+        with self._lock(db_path):
+            summary = self._graph(db_path).summary()
+            summary["status"] = "success"
+            return summary
 
     def bfs(self, start_id: str, max_depth: Optional[int] = None) -> Dict[str, Any]:
         """BFS traversal from start_id."""

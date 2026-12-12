@@ -12,6 +12,9 @@ from backend.app.database import save_events
 from backend.ml.alerts.database import save_alert
 from backend.ml.response.database import save_response_action
 from backend.ml.reports.service import ReportService
+from backend.ml.reports.database import save_report
+from backend.ml.incidents.service import IncidentService
+from backend.app.models import IncidentCreateRequest
 from backend.app.main import app
 import backend.ml.reports.pdf_generator
 
@@ -99,6 +102,7 @@ class TestReportsEngine:
         assert "Alert Detection Context: Anomalous login" in report.detection_findings
         assert len(report.response_actions) == 1
         assert report.response_actions[0]["action_type"] == "DISABLE_ACCOUNT"
+        assert any("connected to" in item for item in report.attack_graph_findings)
 
     def test_pdf_is_generated_and_saved(self, report_service, test_db, reports_dir):
         setup_mock_data(test_db)
@@ -110,6 +114,39 @@ class TestReportsEngine:
         
         # Ensure it has content
         assert os.path.getsize(report.filepath) > 0
+
+    def test_incident_report_includes_case_timeline_and_identity(
+        self, report_service, test_db, reports_dir
+    ):
+        setup_mock_data(test_db)
+        extra_event = CanonicalEvent(
+            event_id="evt-rep-case-only",
+            timestamp=datetime.now(timezone.utc),
+            source="endpoint",
+            event_type="process_start",
+            device_id="device-rep",
+            risk_score=70.0,
+        )
+        save_events([extra_event], db_path=test_db)
+        incident = IncidentService().create(
+            IncidentCreateRequest(
+                title="Report case",
+                alert_ids=["ALT-REP"],
+                event_ids=[extra_event.event_id],
+            ),
+            actor="operator",
+            db_path=test_db,
+        )
+
+        report = report_service.generate_incident_report(
+            incident.incident_id, db_path=test_db
+        )
+
+        assert report is not None
+        assert report.incident_id == incident.incident_id
+        assert report.related_event_ids == ["evt-rep-1", "evt-rep-case-only"]
+        assert any(item.event_type == "CASE_INCIDENT_CREATED" for item in report.timeline)
+        assert any("linked evidence" in item for item in report.risk_analysis)
 
     def test_nonexistent_alert_returns_none(self, report_service, test_db, reports_dir):
         report = report_service.generate_report("ALT-GHOST", db_path=test_db)
@@ -183,6 +220,33 @@ class TestReportsAPI:
         assert resp4.headers["content-type"] == "application/pdf"
         assert len(resp4.content) > 0
 
+    def test_generate_incident_report_api(self, client, test_db, reports_dir):
+        setup_mock_data(test_db)
+        incident = IncidentService().create(
+            IncidentCreateRequest(title="API report case", alert_ids=["ALT-REP"]),
+            db_path=test_db,
+        )
+
+        response = client.post(f"/reports/generate/incident/{incident.incident_id}")
+
+        assert response.status_code == 200
+        assert response.json()["incident_id"] == incident.incident_id
+
     def test_download_nonexistent_pdf(self, client):
         resp = client.get("/reports/REP-GHOST/download")
         assert resp.status_code == 404
+
+    def test_download_rejects_existing_pdf_outside_reports_root(
+        self, client, test_db, reports_dir, tmp_path
+    ):
+        setup_mock_data(test_db)
+        report = ReportService().generate_report("ALT-REP", db_path=test_db)
+        outside_path = tmp_path / "outside" / f"{report.report_id}.pdf"
+        outside_path.parent.mkdir()
+        outside_path.write_bytes(b"not a generated report")
+        report.filepath = str(outside_path)
+        save_report(report, db_path=test_db)
+
+        response = client.get(f"/reports/{report.report_id}/download")
+        assert response.status_code == 400
+        assert response.json()["detail"] == "Invalid filepath configuration"

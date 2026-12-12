@@ -566,6 +566,7 @@ class TestGraphProcessor:
         proc.process_events([event], empty_graph)
         edge = empty_graph.get_relationship("alice", "auth_logs", RelationshipType.LOGGED_INTO)
         assert edge is not None
+        assert edge.properties["relationship_origin"] == "derived"
 
     def test_login_event_creates_connected_to_edge_for_ip(self, empty_graph):
         proc = GraphProcessor()
@@ -573,6 +574,7 @@ class TestGraphProcessor:
         proc.process_events([event], empty_graph)
         edge = empty_graph.get_relationship("1.2.3.4", "auth_logs", RelationshipType.CONNECTED_TO)
         assert edge is not None
+        assert edge.event_ids == [event.event_id]
 
     def test_transfer_event_creates_account_nodes(self, empty_graph):
         proc = GraphProcessor()

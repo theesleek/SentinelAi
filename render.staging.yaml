@@ -1,0 +1,62 @@
+services:
+  - type: web
+    name: sentinelai-x-staging
+    runtime: python
+    plan: starter
+    autoDeploy: false
+    buildCommand: pip install -r requirements.lock.txt
+    startCommand: uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: CICIDS2017_MODEL_HOSTED_USE_APPROVED
+        value: false
+      - key: CICIDS2017_MODEL_URL
+        sync: false
+      - key: CICIDS2017_MODEL_TOKEN
+        sync: false
+      - key: CICIDS2017_MODEL_ALLOWED_HOSTS
+        sync: false
+      - key: CICIDS2017_MODEL_PATH
+        value: /var/data/models/cicids2017-binary-v1/model.joblib
+      - key: CICIDS2017_MODEL_CACHE_DIR
+        value: /var/data/models/cicids2017-binary-v1
+      - key: CICIDS2017_MODEL_SHA256
+        value: e72fcc44a8dd999b67d19d7561da1fbd51d5e1039e7ac92c07f1f574e6c7d8fd
+      - key: CICIDS2017_MODEL_MAX_BYTES
+        value: 20971520
+      - key: CICIDS2017_MODEL_DOWNLOAD_TIMEOUT_SECONDS
+        value: 30
+      - key: CICIDS2017_MODEL_DOWNLOAD_RETRIES
+        value: 2
+      - key: SENTINEL_DB_PATH
+        value: /var/data/sentinelai-staging.db
+      - key: SENTINEL_REPORTS_DIR
+        value: /var/data/reports
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: AUTH0_DOMAIN
+        sync: false
+      - key: AUTH0_AUDIENCE
+        sync: false
+      - key: SENTINEL_OPERATOR_SUBJECT
+        sync: false
+      - key: SENTINEL_DATA_ISOLATION_MODE
+        value: tenant
+      - key: SENTINEL_TENANT_DB_DIR
+        value: /var/data/tenants
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        value: llama-3.1-8b-instant
+      - key: MAX_UPLOAD_SIZE_MB
+        value: 10
+      - key: MAX_REQUEST_SIZE_MB
+        value: 12
+      - key: SENTINEL_ENV
+        value: staging
+    disk:
+      name: sentinelai-staging-data
+      mountPath: /var/data
+      sizeGB: 1

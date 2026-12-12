@@ -184,7 +184,11 @@ class GraphProcessor:
         # ── Derive edges from event_type classification ────────────────────────
 
         category = _classify_event_type(event.event_type)
-        edge_props = {"event_type": event.event_type, "action": event.action}
+        edge_props = {
+            "event_type": event.event_type,
+            "action": event.action,
+            "relationship_origin": "derived",
+        }
 
         if category == "login":
             if user_node:
@@ -282,6 +286,7 @@ class GraphProcessor:
                 relationship=RelationshipType.ASSOCIATED_WITH,
                 event_id=eid, timestamp=ts,
                 risk_score=risk, severity=severity,
+                properties={"relationship_origin": "heuristic"},
             )
             edges_touched += 1
 
@@ -293,6 +298,7 @@ class GraphProcessor:
                 relationship=RelationshipType.ASSOCIATED_WITH,
                 event_id=eid, timestamp=ts,
                 risk_score=risk, severity=severity,
+                properties={"relationship_origin": "heuristic"},
             )
             edges_touched += 1
 
@@ -304,6 +310,7 @@ class GraphProcessor:
                 relationship=RelationshipType.ASSOCIATED_WITH,
                 event_id=eid, timestamp=ts,
                 risk_score=risk, severity=severity,
+                properties={"relationship_origin": "heuristic"},
             )
             edges_touched += 1
 

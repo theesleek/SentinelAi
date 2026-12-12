@@ -85,7 +85,7 @@ class IsolationForestAnomalyDetector(BaseDetector):
             # Classification
             classification = "ANOMALOUS" if (is_anomaly or anomaly_score >= 50.0) else "NORMAL"
 
-            # Calibrated confidence based on distance from the 50.0 decision threshold
+            # Heuristic distance from the decision threshold; not a calibrated probability.
             confidence = float(np.clip(abs(anomaly_score - 50.0) / 50.0, 0.0, 1.0))
 
             results.append(

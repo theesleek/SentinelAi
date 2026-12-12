@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 from backend.app.models import IncidentReport, TimelineEvent
 from backend.ml.alerts.database import get_alert_by_id
+from backend.ml.incidents.database import get_incident_by_id
 from backend.app.database import get_event_by_id
 from backend.ml.graph.service import default_graph_service
 from backend.ml.explain.service import default_explain_service
@@ -14,10 +15,18 @@ from backend.ml.reports.pdf_generator import build_pdf
 logger = logging.getLogger("sentinelai-x.reports")
 
 class ReportService:
-    def generate_report(self, alert_id: str, db_path: Optional[str] = None) -> Optional[IncidentReport]:
+    def generate_report(
+        self,
+        alert_id: str,
+        incident_id: Optional[str] = None,
+        db_path: Optional[str] = None,
+    ) -> Optional[IncidentReport]:
         alert = get_alert_by_id(alert_id, db_path=db_path)
         if not alert:
             logger.warning(f"ReportService: Alert {alert_id} not found.")
+            return None
+        incident = get_incident_by_id(incident_id, db_path=db_path) if incident_id else None
+        if incident_id and not incident:
             return None
 
         # 1. Timeline extraction & Event Intelligence
@@ -32,6 +41,7 @@ class ReportService:
         behavioral_findings = []
         explainability_findings = []
         risk_analysis = []
+        graph_events = []
 
         # Risk breakdown
         risk_analysis.append(f"Maximum calculated risk score: {alert.risk_score}")
@@ -45,9 +55,24 @@ class ReportService:
         for factor in alert.risk_factors:
             risk_analysis.append(f"Risk Factor: {factor}")
             
-        for ev_id in alert.related_event_ids:
+        related_event_ids = list(dict.fromkeys(
+            alert.related_event_ids + (incident.event_ids if incident else [])
+        ))
+        if incident:
+            for case_event in incident.timeline:
+                timeline.append(TimelineEvent(
+                    timestamp=case_event.timestamp,
+                    event_type=f"CASE_{case_event.event_type}",
+                    description=case_event.description,
+                ))
+            risk_analysis.append(
+                f"Incident {incident.incident_id} contains {len(incident.evidence)} linked evidence item(s)."
+            )
+
+        for ev_id in related_event_ids:
             ev = get_event_by_id(ev_id, db_path=db_path)
             if ev:
+                graph_events.append(ev)
                 timeline.append(TimelineEvent(
                     timestamp=ev.timestamp,
                     event_type="EVENT_OCCURRED",
@@ -68,12 +93,28 @@ class ReportService:
         attack_graph_findings = []
         if alert.primary_entity_id:
             try:
-                # We can fetch summary or neighborhood
-                summary = default_graph_service.get_neighborhood(alert.primary_entity_id, max_depth=1, db_path=db_path)
-                if summary:
-                    attack_graph_findings.append(f"Entity {alert.primary_entity_id} is connected to {summary.edges_count} direct neighbors.")
-                    if summary.suspicious_paths_count > 0:
-                        attack_graph_findings.append(f"Found {summary.suspicious_paths_count} suspicious paths originating from entity.")
+                # Reports must not depend on a process-global graph having been
+                # populated by a prior request. Replaying the linked events is
+                # idempotent and makes report generation deterministic.
+                if graph_events:
+                    default_graph_service.process_events(graph_events, db_path=db_path)
+                summary = default_graph_service.get_neighborhood(
+                    alert.primary_entity_id, depth=1, db_path=db_path
+                )
+                if summary.get("found"):
+                    attack_graph_findings.append(
+                        f"Entity {alert.primary_entity_id} is connected to "
+                        f"{summary.get('edge_count', 0)} direct relationships."
+                    )
+                    if summary.get("edges"):
+                        attack_graph_findings.append(
+                            "Graph relationships are derived or heuristic evidence; "
+                            "they do not confirm malicious activity."
+                        )
+                else:
+                    attack_graph_findings.append(
+                        f"No persisted graph neighborhood was available for {alert.primary_entity_id}."
+                    )
             except Exception as e:
                 logger.debug(f"Graph fetch failed: {str(e)}")
 
@@ -103,7 +144,7 @@ class ReportService:
             f"This automated incident report details alert {alert_id}, graded as {alert.severity} "
             f"with a peak risk score of {alert.risk_score}. The primary affected entity is "
             f"{alert.primary_entity_type} '{alert.primary_entity_id}'. "
-            f"A total of {len(alert.related_event_ids)} correlated events form this incident. "
+            f"A total of {len(related_event_ids)} correlated events form this incident. "
             f"The system has proposed {len(response_actions)} response actions."
         )
 
@@ -117,12 +158,15 @@ class ReportService:
 
         report = IncidentReport(
             alert_id=alert_id,
+            incident_id=incident_id,
             title=f"Incident Report: {alert_id}",
             executive_summary=exec_summary,
             severity=alert.severity,
             risk_score=alert.risk_score,
             primary_entity=alert.primary_entity_id or "Unknown",
-            related_event_ids=alert.related_event_ids,
+            # Include events linked directly to the case as well as events
+            # carried by its primary alert.
+            related_event_ids=related_event_ids,
             timeline=timeline,
             detection_findings=detection_findings,
             behavioral_findings=behavioral_findings,
@@ -144,6 +188,16 @@ class ReportService:
         # Persist Metadata
         save_report(report, db_path=db_path)
         return report
+
+    def generate_incident_report(
+        self, incident_id: str, db_path: Optional[str] = None
+    ) -> Optional[IncidentReport]:
+        incident = get_incident_by_id(incident_id, db_path=db_path)
+        if not incident or not incident.alert_ids:
+            return None
+        return self.generate_report(
+            incident.alert_ids[0], incident_id=incident_id, db_path=db_path
+        )
 
     def get_report(self, report_id: str, db_path: Optional[str] = None) -> Optional[IncidentReport]:
         return get_report_by_id(report_id, db_path=db_path)
