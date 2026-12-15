@@ -106,6 +106,38 @@ class TestCopilotContextAndGrounding:
         assert provider.generate_response("system", "context", "question") == "recovered"
         assert len(attempts) == 3
 
+    def test_groq_provider_reports_http_status_without_response_body(self, monkeypatch):
+        class FakeResponse:
+            status_code = 401
+            headers = {"x-request-id": "req-safe-test"}
+
+            def raise_for_status(self):
+                raise httpx.HTTPStatusError(
+                    "unauthorized",
+                    request=httpx.Request("POST", "https://api.groq.com"),
+                    response=httpx.Response(401),
+                )
+
+        class FakeClient:
+            def __init__(self, timeout):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def post(self, url, headers, json):
+                return FakeResponse()
+
+        monkeypatch.setattr("backend.ml.copilot.provider.httpx.Client", FakeClient)
+        from backend.ml.copilot.provider import GroqProvider
+
+        provider = GroqProvider(CopilotConfig(api_key="test", max_retries=0))
+        with pytest.raises(RuntimeError, match=r"status 401"):
+            provider.generate_response("system", "context", "question")
+
     def test_groq_provider_retries_timeout_then_returns_safe_error(self, monkeypatch):
         attempts = []
 
@@ -569,6 +601,54 @@ class TestCopilotAPI:
         assert response.provider_status == "AVAILABLE"
         assert response.sources == ["GeneralSecurityKnowledge"]
         assert response.evidence == []
+        assert "MOCK_RESPONSE" in response.answer
+
+    def test_general_security_followup_overrides_previous_graph_entities(self, test_db):
+        event = CanonicalEvent(
+            event_id="evt-history-graph",
+            timestamp=datetime.now(timezone.utc),
+            source="auth_logs",
+            event_type="login",
+            user_id="analyst-demo-01",
+            ip_address="203.0.113.77",
+            risk_score=96.0,
+        )
+        save_events([event], db_path=test_db)
+        history = [
+            {
+                "role": "user",
+                "content": "relationship between analyst-demo-01 and 203.0.113.77",
+            }
+        ]
+        query = "Explain SQL injection and its prevention."
+        builder = ContextBuilder()
+
+        assert builder.classify_intent(
+            query, history=history, db_path=test_db
+        ) == "SECURITY_KNOWLEDGE_QUERY"
+        context = builder.build_context(query, history=history, db_path=test_db)
+        assert context["sources"] == ["GeneralSecurityKnowledge"]
+        assert context["evidence"] == []
+        assert "entities" not in context
+        assert "graph_paths" not in context
+
+        service = CopilotService(
+            config=CopilotConfig(api_key="mock_key"),
+            provider=MockLLMProvider(),
+        )
+        response = service.query(
+            CopilotQueryRequest(query=query, history=history),
+            db_path=test_db,
+        )
+
+        assert response.status == "success"
+        assert response.context_status == "CONTEXT_AVAILABLE"
+        assert response.provider_status == "AVAILABLE"
+        assert response.sources == ["GeneralSecurityKnowledge"]
+        assert response.evidence == []
+        assert response.relevant_entity_ids == []
+        assert response.relevant_event_ids == []
+        assert response.relevant_graph_paths == []
         assert "MOCK_RESPONSE" in response.answer
 
     def test_unrelated_question_still_requires_supported_context(self, copilot_service, test_db):

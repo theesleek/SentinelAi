@@ -149,6 +149,33 @@ class ContextBuilder:
         if current in {"hi", "hello", "hey", "good morning", "good afternoon", "good evening"}:
             return "GREETING"
 
+        # Prefer an explicit general-security question in the current turn over
+        # unrelated entity identifiers carried forward from conversation history.
+        # Explicit identifiers in the current question still retain data-backed priority.
+        current_ids = self.extract_ids(query, db_path=db_path)
+        if not any(current_ids.values()):
+            security_knowledge_terms = (
+                "cybersecurity", "cyber security", "infosec", "soc ", "siem",
+                "soar", "threat hunting", "threat intelligence", "threat model",
+                "malware", "ransomware", "phishing", "spear phishing", "zero day",
+                "vulnerability", "vulnerabilities", "exploit", "exploitation",
+                "mitre", "attack framework", "mitre att&ck", "cve", "cvss",
+                "zero trust", "firewall", "intrusion detection",
+                "intrusion prevention", "endpoint detection", "edr", "xdr",
+                "authentication", "authorization", "privilege escalation",
+                "lateral movement", "credential stuffing", "brute force",
+                "data exfiltration", "ddos", "denial of service", "sql injection",
+                "cross site scripting", "xss", "csrf", "ssrf", "network security",
+                "encryption", "cryptography", "incident response", "digital forensics",
+                "security control", "security controls", "security architecture",
+                "security best practice", "security best practices",
+            )
+            if any(
+                re.search(r"\b" + re.escape(term.strip()) + r"\b", current)
+                for term in security_knowledge_terms
+            ):
+                return "SECURITY_KNOWLEDGE_QUERY"
+
         ids = self.extract_ids(combined, db_path=db_path)
         if ids["alerts"]:
             return "ALERT_QUERY"
@@ -212,30 +239,6 @@ class ContextBuilder:
         if any(term in current for term in ("attack graph", "connected hosts", "relationships")):
             return "GRAPH_QUERY"
 
-        # Questions about cybersecurity concepts do not require a local alert or
-        # event. Allow the LLM to answer general domain knowledge while keeping
-        # live SentinelAI findings restricted to retrieved tenant evidence.
-        security_knowledge_terms = (
-            "cybersecurity", "cyber security", "infosec", "soc ", "siem",
-            "soar", "threat hunting", "threat intelligence", "threat model",
-            "malware", "ransomware", "phishing", "spear phishing", "zero day",
-            "vulnerability", "vulnerabilities", "exploit", "exploitation",
-            "mitre", "attack framework", "mitre att&ck", "cve", "cvss",
-            "zero trust", "firewall", "intrusion detection",
-            "intrusion prevention", "endpoint detection", "edr", "xdr",
-            "authentication", "authorization", "privilege escalation",
-            "lateral movement", "credential stuffing", "brute force",
-            "data exfiltration", "ddos", "denial of service", "sql injection",
-            "cross site scripting", "xss", "csrf", "ssrf", "network security",
-            "encryption", "cryptography", "incident response", "digital forensics",
-            "security control", "security controls", "security architecture",
-            "security best practice", "security best practices",
-        )
-        if any(
-            re.search(r"\b" + re.escape(term.strip()) + r"\b", current)
-            for term in security_knowledge_terms
-        ):
-            return "SECURITY_KNOWLEDGE_QUERY"
         return "UNKNOWN"
     
     def extract_ids(self, query: str, db_path: Optional[str] = None) -> Dict[str, List[str]]:

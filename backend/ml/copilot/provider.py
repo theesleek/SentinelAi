@@ -61,8 +61,15 @@ class GroqProvider(BaseLLMProvider):
                     if e.response.status_code == 429:
                         logger.error("LLM Provider rate limit reached.")
                         raise RuntimeError("LLM Provider rate limit reached. Try again later.")
-                    logger.error("LLM Provider HTTP error occurred (Status %s).", e.response.status_code)
-                    raise RuntimeError("LLM Provider returned an HTTP error.")
+                    request_id = e.response.headers.get("x-request-id", "unavailable")
+                    logger.error(
+                        "LLM Provider HTTP error (status=%s, request_id=%s).",
+                        e.response.status_code,
+                        request_id,
+                    )
+                    raise RuntimeError(
+                        f"LLM Provider returned an HTTP error (status {e.response.status_code})."
+                    )
             except RuntimeError:
                 raise
             except (httpx.RequestError, ValueError, KeyError, IndexError, TypeError):
