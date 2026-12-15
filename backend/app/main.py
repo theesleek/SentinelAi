@@ -91,7 +91,7 @@ if not logger.handlers:
 logger.propagate = False
 
 _copilot_rate_lock = Lock()
-_copilot_requests: dict[str, deque[float]] = defaultdict(deque)
+_copilot_requests: dict[str, deque[float]] = {}
 
 
 def _user_db_path(user: AuthenticatedUser) -> str:
@@ -242,7 +242,11 @@ class MaxRequestBodySizeMiddleware:
                     # Stop the downstream parser and send one bounded response.
                     # No unbounded bytearray or duplicate body copy is retained.
                     await self._send_too_large(send)
-                    return {"type": "http.disconnect"}
+                    return {
+                        "type": "http.request",
+                        "body": b"",
+                        "more_body": False,
+                    }
             return message
 
         async def guarded_send(message):

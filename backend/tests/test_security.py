@@ -414,7 +414,11 @@ def test_request_body_size_limit_rejects_oversized_chunked_body(monkeypatch):
     )
     assert len(app_received) == 2
     assert app_received[0]["body"] == b"x" * (2 * 1024 * 1024)
-    assert app_received[1]["type"] == "http.disconnect"
+    assert app_received[1] == {
+        "type": "http.request",
+        "body": b"",
+        "more_body": False,
+    }
 
 
 def test_security_headers_are_present_on_api_responses(auth_client):
