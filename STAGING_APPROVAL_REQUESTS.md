@@ -2,6 +2,8 @@
 
 This document contains approval templates for the separate SentinelAI X staging environment. It does not grant approval, authorize deployment, establish model ownership, or determine legal rights. Complete responses should be retained outside the repository and referenced in the register without recording secrets.
 
+The current staging target is the strict ₹0/month free demo: one Render Free backend, no disk, ephemeral `/tmp` SQLite/report paths, Vercel Hobby frontend, disabled Groq Copilot, and no PostgreSQL application persistence. Any persistent disk, paid plan, paid integration, or durable/model-backed staging request below is for a future separately approved deployment and does not describe the current free demo.
+
 The hosted model gate remains disabled. Do not set `CICIDS2017_MODEL_HOSTED_USE_APPROVED=true` unless the required written approvals have been obtained and the project owner separately authorizes that change.
 
 ## 1. Model owner / rights holder request
@@ -43,7 +45,7 @@ Please confirm whether the infrastructure operator is authorized to perform the 
 1. **Private artifact storage:** Authorize configuration of a private artifact location for the model only after the model owner/rights holder has approved private hosted use. The location must not be public Git or a public unauthenticated download.
 2. **HTTPS and hostname policy:** Approve an HTTPS endpoint and provide the exact hostname to place in backend-only `CICIDS2017_MODEL_ALLOWED_HOSTS`. The downloader requires exact normalized hostname matching and rejects redirects, IP literals, internal hosts, userinfo, fragments, and unsupported ports.
 3. **Credential handling:** If required, authorize a backend-only `CICIDS2017_MODEL_TOKEN` stored through the approved secret-management path. Do not place it in `VITE_*` variables, Git, logs, tickets, or frontend requests.
-4. **Render staging storage:** Authorize the separate Render staging service and persistent disk described in `render.staging.yaml`, mounted at `/var/data`, with tenant databases at `/var/data/tenants`, reports at `/var/data/reports`, and model cache/path under `/var/data/models/` if model use is approved.
+4. **Future durable staging storage:** If a future non-free deployment is proposed, authorize its separate Render service and persistent disk, mounted at `/var/data`, with tenant databases, reports, and model cache under approved paths. This is not part of the current free demo.
 5. **SQLite topology:** Confirm the service will remain single-instance/single-worker. Do not add horizontal replicas or multiple application workers for this SQLite deployment.
 6. **Access control:** Confirm least-privilege artifact access, restricted disk/file permissions, secret rotation, and separation from production resources.
 7. **Backups:** Confirm who owns backups for tenant SQLite databases and reports, where backups are stored outside the live database path, and how `PRAGMA integrity_check` and restore tests will be recorded.
@@ -69,7 +71,7 @@ The operator must not enable `CICIDS2017_MODEL_HOSTED_USE_APPROVED` based on sto
 
 Please approve or reject the following project decisions for staging only:
 
-1. **Staging configuration:** Approve use of the separate `sentinelai-x-staging` Render service and its persistent `/var/data` disk, tenant-mode SQLite paths, bounded request limits, and `/cicids2017/ready` health check as defined in `render.staging.yaml`.
+1. **Staging configuration:** Approve use of the separate `sentinelai-x-staging` Render Free service with no disk, ephemeral tenant-mode SQLite paths, bounded request limits, and `/health` service health check as defined in `render.staging.yaml`.
 2. **Auth0 configuration:** Approve a separate staging Auth0 SPA/API configuration, exact issuer/audience values, callback/logout/web origins, API RBAC, and permissions for test users. No production Auth0 application or origin should be reused without explicit approval.
 3. **Vercel configuration:** Approve a separate staging frontend using only `VITE_API_BASE_URL`, `VITE_AUTH0_DOMAIN`, `VITE_AUTH0_CLIENT_ID`, and `VITE_AUTH0_AUDIENCE`. Confirm that no backend secret or artifact credential is exposed through Vite variables.
 4. **Model gate:** Confirm that hosted model use remains disabled by default. Separately approve enabling it only if the model owner/rights holder has supplied the written private-hosting permission and the infrastructure operator has completed the private-storage controls.
@@ -107,7 +109,7 @@ Use one row per decision. Keep evidence references outside the repository when t
 | Public redistribution separately approved or rejected | Rights holder / legal reviewer | Explicit public-distribution decision | `PENDING` | `[ ]` | `[ ]` |
 | Private artifact storage authorized | Infrastructure operator + project owner | Storage authorization and access-control design | `PENDING` | `[ ]` | `[ ]` |
 | HTTPS endpoint and exact hostname allowlist approved | Infrastructure operator | Approved endpoint/hostname record; no secret value in this register | `PENDING` | `[ ]` | `[ ]` |
-| Render staging disk and SQLite topology approved | Infrastructure operator | Disk, mount, capacity, and single-instance confirmation | `PENDING` | `[ ]` | `[ ]` |
+| Render Free staging no-disk SQLite topology approved | Infrastructure operator | Free plan, no disk, temporary paths, and single-instance confirmation | `PENDING` | `[ ]` | `[ ]` |
 | Backup and rollback arrangements approved | Infrastructure operator + project owner | Backup location/procedure, integrity test, rollback runbook | `PENDING` | `[ ]` | `[ ]` |
 | Auth0 staging configuration approved | Project owner + Auth0 operator | SPA/API, audience, origins, RBAC, and permission configuration record | `PENDING` | `[ ]` | `[ ]` |
 | Vercel staging configuration approved | Project owner + infrastructure operator | Public variable names/values and build verification | `PENDING` | `[ ]` | `[ ]` |
@@ -120,7 +122,7 @@ At minimum, the project owner must obtain:
 
 1. Written model ownership/provenance and dataset/model licensing evidence.
 2. A separate written decision on private hosted use of the trained artifact.
-3. Infrastructure authorization for private artifact storage, Render persistent storage, access control, backups, and rollback.
+3. Infrastructure authorization for private artifact storage or any future durable storage, access control, backups, and rollback.
 4. Approved staging Auth0/Vercel configuration and exact frontend origin.
 5. A project-owner decision on contact-detail publication and staging acceptance scope.
 6. Explicit deployment authorization after configuration review.

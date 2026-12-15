@@ -2,9 +2,9 @@
 
 ## Verdict
 
-**MODEL-INDEPENDENT STAGING BLOCKED**
+**MODEL-INDEPENDENT FREE DEMO STAGING READY LOCALLY**
 
-The application process can start without the CIC-IDS2017 model, but the current Render staging topology cannot become a healthy functional service because [render.staging.yaml](./render.staging.yaml) uses `/cicids2017/ready` as its health check. That endpoint intentionally returns `503` when the model is unavailable. The smallest safe correction is to use `/health` for the Render service health check while retaining `/cicids2017/ready` as an explicit model-readiness endpoint. This assessment does not apply that change.
+The application process can start without the CIC-IDS2017 model. The current [render.staging.yaml](./render.staging.yaml) uses `/health` as its service health check, while `/cicids2017/ready` remains an explicit model-readiness endpoint and intentionally returns `503` when the model is unavailable. The current free demo does not require model readiness or inference.
 
 ## Independent features
 
@@ -64,11 +64,11 @@ The following remains required even when CIC-IDS2017 is disabled:
 
 - `SENTINEL_ENV=staging`.
 - `SENTINEL_DATA_ISOLATION_MODE=tenant`.
-- Persistent `/var/data` storage for tenant databases and reports.
+- Ephemeral `/tmp` storage for tenant databases and reports; no Render disk.
 - Single Render instance and single application worker for SQLite.
-- `SENTINEL_DB_PATH=/var/data/sentinelai-staging.db`.
-- `SENTINEL_TENANT_DB_DIR=/var/data/tenants`.
-- `SENTINEL_REPORTS_DIR=/var/data/reports`.
+- `SENTINEL_DB_PATH=/tmp/sentinelai-staging.db`.
+- `SENTINEL_TENANT_DB_DIR=/tmp/tenants`.
+- `SENTINEL_REPORTS_DIR=/tmp/reports`.
 - Valid `AUTH0_DOMAIN`, `AUTH0_AUDIENCE`, and exact `ALLOWED_ORIGINS`.
 - Auth0 RBAC/permissions and separate staging test identities.
 - Frontend `VITE_API_BASE_URL`, `VITE_AUTH0_DOMAIN`, `VITE_AUTH0_CLIENT_ID`, and `VITE_AUTH0_AUDIENCE`.
@@ -78,33 +78,33 @@ For a model-independent deployment, model URL, token, and allowlist must not be 
 
 ## Safe test plan
 
-After the health-check correction is explicitly reviewed and applied by an authorized developer, staging can be tested without CIC-IDS2017 as follows:
+Free demo staging can be tested without CIC-IDS2017 as follows:
 
-1. Start the backend with staging environment validation, tenant mode, persistent paths, valid Auth0 settings, and the model gate false.
-2. Confirm `/health` returns database health and `/cicids2017/ready` returns `503` without leaking model configuration.
+1. Start the backend with staging environment validation, tenant mode, temporary paths, valid Auth0 settings, and the model gate false.
+2. Confirm `/health` returns database health; `/cicids2017/ready` may return `503` without leaking model configuration and is not a free-demo acceptance requirement.
 3. Confirm protected routes reject unauthenticated, expired, wrong-issuer, wrong-audience, and insufficient-permission requests.
 4. Authenticate two separate synthetic users and prove event, alert, incident, evidence, graph, Copilot, report, and PDF isolation by ID, filter, search, and modified parameters.
 5. Execute the synthetic workflow: ingestion → detection → alerts → correlation → incident → graph → Copilot evidence retrieval → report/PDF. Clearly label all data as synthetic and omit CIC-IDS2017 prediction claims.
-6. Restart the service and verify tenant databases, incidents, graph state, reports, and audit history persist.
+6. Treat tenant databases, incidents, graph state, reports, audit history, and in-memory state as disposable; do not require persistence after restart or redeployment.
 7. Exercise provider failure, rate limits, malformed requests, empty states, unauthorized states, and report/download failures.
 8. Verify frontend logout/account switching does not retain tenant-scoped data.
 
 ## Known limitations
 
 - CIC-IDS2017 prediction and model readiness remain unavailable by design while hosted use is not approved.
-- The current Render health check makes model-independent staging unhealthy until it is changed from `/cicids2017/ready` to `/health`.
+- Free staging uses `/health` as the service health check; model readiness remains unavailable unless separately approved.
 - Copilot answer generation still depends on the configured Groq provider; evidence retrieval can be tested independently, but provider-backed answers may be unavailable.
 - Synthetic/sample data demonstrates application workflow only. It is not independent ML validation and must not be presented as real CIC-IDS2017 performance.
-- SQLite requires the documented single-instance/single-worker topology.
+- SQLite uses the documented single-instance/single-worker topology and ephemeral storage; data loss after restart or redeployment is expected.
 - Auth0 hosted verification and Render/Vercel deployment verification remain external activities.
 
 ## Deployment prerequisites
 
 Before model-independent staging can proceed, the project owner/operator must:
 
-1. Approve the smallest configuration correction to set the Render health check to `/health` while retaining `/cicids2017/ready` for model readiness.
+1. Confirm the free Render service uses `/health`, no disk, temporary paths, and the model gate false.
 2. Configure staging Auth0/Vercel values and exact CORS origin.
-3. Configure persistent Render storage and single-instance SQLite topology.
+3. Confirm single-instance SQLite topology and document ephemeral data loss.
 4. Obtain explicit staging deployment authorization.
 5. Run the model-independent acceptance tests above.
 

@@ -10,7 +10,7 @@ Complete these gates in order and retain the written approvals outside the repos
 2. **Ownership and provenance:** confirmation of who trained the model, the source dataset/version, training pipeline, and the recorded SHA-256. This is a hard blocker for an approved hosted artifact.
 3. **License and redistribution:** legal/rights-holder determination covering the dataset and trained artifact. Private hosting does not establish public redistribution permission. This is a hard blocker for any public distribution.
 4. **Private storage:** infrastructure authorization for a private HTTPS artifact location, access policy, token handling, retention, and rotation. This is a hard blocker for hosted model startup.
-5. **Infrastructure configuration:** operator approval of the Render disk, environment variables, Auth0 application/API settings, Vercel project settings, and CORS origin. This is a hard blocker for staging configuration.
+5. **Infrastructure configuration:** operator approval of the Render Free service with no disk, environment variables, Auth0 application/API settings, Vercel project settings, and CORS origin. This is a hard blocker for staging configuration.
 6. **Deployment:** explicit staging deployment authorization from the project owner. This task does not provide that authorization.
 
 ## Render staging configuration
@@ -22,9 +22,9 @@ Configure these only on the staging backend service. Values marked `sync:false` 
 | `PYTHON_VERSION` | Keep the version declared by `render.staging.yaml`. | Infrastructure operator | Yes | Confirm runtime version in non-sensitive startup diagnostics. |
 | `SENTINEL_ENV` | `staging`. | Infrastructure operator | Yes | Confirm a sanitized environment label only. |
 | `SENTINEL_DATA_ISOLATION_MODE` | `tenant`. | Project owner/operator | Yes | Run two-user isolation tests. |
-| `SENTINEL_DB_PATH` | Persistent path under `/var/data/`, not an ephemeral directory. | Infrastructure operator | Yes | Restart service and verify records remain. |
-| `SENTINEL_TENANT_DB_DIR` | Persistent tenant database directory under `/var/data/`. | Infrastructure operator | Yes | Restart and repeat cross-tenant negative tests. |
-| `SENTINEL_REPORTS_DIR` | Persistent reports directory under `/var/data/`; restrict permissions. | Infrastructure operator | Yes | Generate and download a report after restart; inspect only filenames and ownership. |
+| `SENTINEL_DB_PATH` | `/tmp/sentinelai-staging.db` for the free demo. | Infrastructure operator | Yes | Confirm temporary path; do not claim restart persistence. |
+| `SENTINEL_TENANT_DB_DIR` | `/tmp/tenants` for the free demo. | Infrastructure operator | Yes | Run cross-tenant negative tests during the current instance lifetime. |
+| `SENTINEL_REPORTS_DIR` | `/tmp/reports` for the free demo. | Infrastructure operator | Yes | Generate and download a report during the current instance lifetime. |
 | `MAX_UPLOAD_SIZE_MB`, `MAX_REQUEST_SIZE_MB` | Retain approved bounded values from the staging configuration. | Project owner/operator | Yes | Submit boundary and oversized requests without exposing payload data. |
 | `ALLOWED_ORIGINS` | Exact deployed Vercel staging origin(s), comma-separated as supported; no wildcard. | Infrastructure operator | Yes | Preflight from the approved origin succeeds; an unapproved origin fails. |
 | `AUTH0_DOMAIN` | Auth0 tenant domain for staging. | Auth0/project operator | Yes | Validate issuer without logging tokens. |
@@ -39,12 +39,12 @@ Configure these only on the staging backend service. Values marked `sync:false` 
 | `CICIDS2017_MODEL_SHA256` | Independently verified expected checksum: `E72FCC44A8DD999B67D19D7561DA1FBD51D5E1039E7AC92C07F1F574E6C7D8FD`. | Rights holder + project owner | Yes if model is enabled | Compare checksum out of band; do not deserialize or print model data. |
 | `CICIDS2017_MODEL_MAX_BYTES` | Approved finite maximum large enough for the authorized artifact. | Project owner/operator | Yes if model is enabled | Exercise size enforcement with a test response or known test fixture. |
 | Model timeout/retry settings | Keep bounded connection/read timeout and retry values from staging configuration. | Infrastructure operator | Yes if model is enabled | Test timeout and transient failure handling with mocks before deployment. |
-| `GROQ_API_KEY` | Backend-only secret, only if Copilot provider access is required. | Project owner/operator | Conditional | Confirm provider failure is handled without logging the key. |
-| `GROQ_MODEL` | Approved provider model identifier, if Copilot is enabled. | Project owner | Conditional | Verify provider health behavior without exposing prompts or credentials. |
-| Persistent disk | Mount `/var/data`, retain the configured single disk, and use a single service instance. | Infrastructure operator | Yes | Confirm mount, write permissions, restart persistence, and no horizontal scaling. |
+| `GROQ_API_KEY` | Must remain unset; Groq-backed Copilot is disabled for strict ₹0/month staging. | Project owner/operator | Yes | Confirm absent without printing environment values. |
+| `GROQ_MODEL` | `groq/compound` may remain non-secret; it does not enable Copilot. | Project owner | No | Confirm no key is configured. |
+| Render disk | No disk; use the free plan and temporary `/tmp` paths. | Infrastructure operator | Yes | Confirm no disk, no paid plan, and no horizontal scaling. |
 | Start and health checks | Preserve the locked install, Uvicorn start command, and `/health` Render health check; use `/cicids2017/ready` separately for model readiness. | Infrastructure operator | Yes | Inspect deployment settings and query `/health` plus `/cicids2017/ready` when model readiness is approved. |
 
-SQLite databases, tenant directories, reports, and model caches require the persistent disk. The current architecture is single-instance/single-worker for SQLite safety; do not scale horizontally without a separately approved database architecture.
+SQLite databases and reports use ephemeral `/tmp` paths in the current free demo. The current architecture is single-instance/single-worker for SQLite safety; data may disappear after sleep, restart, redeployment, replacement, or platform maintenance. Do not scale horizontally without a separately approved database architecture.
 
 ## Vercel frontend configuration
 
@@ -80,7 +80,7 @@ The following order is mandatory. Steps 4 onward are preparation instructions on
 2. Confirm the model identity, feature contract, version `cicids2017-binary-v1`, class mapping, and SHA-256 out of band.
 3. Obtain infrastructure/operator authorization for staging and for the private artifact storage design.
 4. Provision the approved private artifact storage outside this task; use HTTPS, exact-host access control, least privilege, retention, and secret rotation.
-5. Configure staging-only Render variables and the persistent disk. Keep hosted model approval false until gates 1–3 are recorded.
+5. Configure staging-only Render variables and temporary paths; do not add a disk or paid plan. Keep hosted model approval false and `GROQ_API_KEY` unset.
 6. Configure the Auth0 staging SPA/API and Vercel public variables.
 7. Verify exact CORS origins, issuer/audience validation, permissions, and browser callback/logout origins.
 8. Obtain explicit staging deployment authorization.
@@ -105,9 +105,9 @@ Run only after deployment authorization and configuration are complete:
 
 - Back up tenant SQLite databases and reports using an approved operator procedure before first staging data is collected and before upgrades.
 - Record backup timestamps, service version, schema version, model checksum, and artifact version without storing secrets in the repository.
-- Keep the service single-instance and stop writes or follow the approved maintenance procedure during database restoration.
+- Keep the service single-instance. Free-demo data is disposable; restoration procedures apply only to a future durable deployment.
 - On model download/checksum failure, leave hosted approval disabled or revert it to disabled; do not substitute an unchecked file.
-- On application regression, roll back to the last approved service version while preserving the persistent disk and validated backup set.
+- On application regression, roll back to the last approved service version. Preserve validated backups only for a future durable deployment.
 - Rotate artifact and provider credentials through the secret manager if exposure is suspected; do not paste replacement credentials into logs or issues.
 
 ## Current execution status

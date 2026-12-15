@@ -6,12 +6,14 @@ This plan is the final operator-readiness gap assessment for staging. It is base
 
 The repository defines a separate Render staging service, `sentinelai-x-staging`, with Python `3.11.9`, locked dependency installation, the Uvicorn command `uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT`, `autoDeploy: false`, and health check `/health`. `/cicids2017/ready` remains the separate model-readiness endpoint.
 
-Staging uses tenant isolation with SQLite databases and reports on the persistent `/var/data` disk:
+Staging uses tenant isolation with ephemeral SQLite databases and reports on the Render Free local filesystem:
 
-- `SENTINEL_DB_PATH=/var/data/sentinelai-staging.db`
-- `SENTINEL_TENANT_DB_DIR=/var/data/tenants`
-- `SENTINEL_REPORTS_DIR=/var/data/reports`
-- Model cache/path, if separately approved and enabled, under `/var/data/models/`
+- `SENTINEL_DB_PATH=/tmp/sentinelai-staging.db`
+- `SENTINEL_TENANT_DB_DIR=/tmp/tenants`
+- `SENTINEL_REPORTS_DIR=/tmp/reports`
+- No model cache/path is configured while hosted model use is disabled.
+
+The current free demo has no Render disk. Tenant databases, reports, and in-memory state may disappear on sleep, restart, redeployment, replacement, or platform maintenance. Durable storage and model cache paths belong to a future separately approved deployment.
 
 The service must remain single-instance/single-worker because it uses SQLite. The model gate is currently and intentionally disabled: `CICIDS2017_MODEL_HOSTED_USE_APPROVED=false`. Do not change it during ordinary operator setup.
 
@@ -21,11 +23,11 @@ The service must remain single-instance/single-worker because it uses SQLite. Th
 
 | Action | Required input/approval | Verification | Order/dependency | Status |
 |---|---|---|---|---|
-| Approve a separate staging service, disk, Auth0 application/API, and Vercel project | Written infrastructure and staging authorization | Retain approval outside Git; compare configured resources with `render.staging.yaml` | Before infrastructure setup | Blocking |
+| Approve a separate free staging service, Auth0 application/API, and Vercel project | Written infrastructure and staging authorization | Retain approval outside Git; compare configured resources with `render.staging.yaml` and confirm no disk | Before infrastructure setup | Blocking |
 | Decide whether model-backed staging is required for the acceptance scope | Product decision; no model approval is implied | Record whether acceptance excludes model features or waits for rights clearance | Before model/storage setup | Blocking for model scope; otherwise non-blocking |
 | Approve tenant-mode operation and the permission assignments for test users | Operational/security approval | Run two-user negative authorization tests | Before Auth0 user testing | Blocking |
 | Authorize the final staging deployment | Explicit deployment approval | Record approval before the deploy action | After configuration review | Blocking |
-| Define backup ownership and retention for tenant databases/reports | Operator and data-owner agreement | Verify backup/restore test evidence | Before meaningful staging data | Blocking for data acceptance |
+| Define whether disposable demo data is acceptable | Operator and data-owner agreement | Confirm no durability or restart-persistence claim is made for free staging | Before meaningful staging data | Blocking for durable-data acceptance only |
 
 ### Legal reviewer / model rights holder
 
@@ -39,13 +41,13 @@ The service must remain single-instance/single-worker because it uses SQLite. Th
 
 | Action | Required input/approval | Verification | Order/dependency | Status |
 |---|---|---|---|---|
-| Provision or select the separate Render staging service and persistent disk | Project-owner infrastructure approval; Render account access | Confirm service name, `/var/data` mount, 1 GB configured disk, single instance, and no production resource reuse | After owner authorization | Blocking |
-| Configure staging backend variables | Approved values from the blueprint and operator-managed secrets | Check variable names and sanitized effective settings; never print secret values | After service/disk setup | Blocking |
+| Provision or select the separate Render Free staging service with no disk | Project-owner infrastructure approval; Render account access | Confirm service name, free plan, no disk, single instance, and no production resource reuse | After owner authorization | Blocking |
+| Configure staging backend variables | Approved values from the blueprint and operator-managed secrets | Check variable names and sanitized effective settings; leave `GROQ_API_KEY` unset; never print secret values | After free service setup | Blocking |
 | Set `ALLOWED_ORIGINS` to the exact Vercel staging origin | Actual deployed frontend origin | CORS preflight succeeds only from that origin; wildcard/path rejected | After Vercel origin is known | Blocking |
 | Configure `AUTH0_DOMAIN` and `AUTH0_AUDIENCE` | Auth0 operator’s staging tenant/API values | Test issuer and audience validation without logging tokens | After Auth0 setup | Blocking |
 | Keep `CICIDS2017_MODEL_HOSTED_USE_APPROVED=false` | No action beyond preserving the default | Confirm readiness/prediction fail safely if model is unavailable | Before and during initial deployment | Blocking for model enablement; non-blocking for non-model deployment |
 | If model use is approved, configure private artifact variables | Authorized HTTPS URL, exact host allowlist, optional token, approved checksum and limits | Confirm no URL/token exposure; exercise checksum, size, redirect, and cache behavior | Only after rights and storage approvals | Blocking for model enablement |
-| Configure backups and rollback records | Approved backup destination/procedure and prior release reference | SQLite `PRAGMA integrity_check` returns `ok`; restore test completes | Before production-like data | Blocking for data acceptance |
+| Define durable backup and rollback records | Approved backup destination/procedure and prior release reference | SQLite `PRAGMA integrity_check` returns `ok`; restore test completes | Only for a future durable deployment | Blocking for durable-data acceptance |
 
 ### Developer
 
@@ -62,26 +64,26 @@ The service must remain single-instance/single-worker because it uses SQLite. Th
 2. Confirm the model identity and checksum out of band if model-backed staging is required. The configured checksum is `E72FCC44A8DD999B67D19D7561DA1FBD51D5E1039E7AC92C07F1F574E6C7D8FD`.
 3. Obtain the project owner’s infrastructure and deployment authorizations.
 4. Provision the separate private artifact storage only if model use is approved. It must provide HTTPS, exact-host access, least privilege, token rotation, and a retrieval path compatible with the backend downloader. No storage was provisioned here.
-5. Create/configure the separate Render staging service and `/var/data` persistent disk. Apply the values in [render.staging.yaml](./render.staging.yaml); preserve single-instance/single-worker SQLite constraints.
+5. Create/configure the separate Render Free staging service with no disk. Apply the values in [render.staging.yaml](./render.staging.yaml); preserve single-instance/single-worker SQLite constraints and `/tmp` ephemeral paths.
 6. Configure staging backend variables. Leave `CICIDS2017_MODEL_HOSTED_USE_APPROVED=false` unless the written rights gate is complete and the owner explicitly authorizes model-backed staging.
 7. Configure the Auth0 staging SPA/API, exact callback/logout/web origins, API RBAC, and intended permissions.
 8. Configure Vercel with only `VITE_API_BASE_URL`, `VITE_AUTH0_DOMAIN`, `VITE_AUTH0_CLIENT_ID`, and `VITE_AUTH0_AUDIENCE`. Do not place backend secrets or artifact settings in frontend variables.
 9. Set `ALLOWED_ORIGINS` to the actual Vercel staging origin and verify CORS, issuer, audience, expiry, signature, and permission enforcement.
 10. Build and deploy the backend/frontend only after explicit deployment authorization. These actions were not executed.
 11. Run authentication and tenant-isolation tests with two separate Auth0 identities.
-12. Run persistence and readiness tests, including controlled restart and model-gate behavior.
+12. Run transient-storage, health, tenant-isolation, and model-gate behavior tests. Do not require SQLite/report persistence after restart; verify that data-loss behavior is documented.
 13. Run feature smoke tests for ingestion, detection, alerts, correlation, incidents, graph, Copilot, reports, and PDF download.
-14. Validate backup restoration and rollback to the previous approved release before declaring staging accepted.
+14. Validate backup restoration and rollback only for a separately approved durable deployment; they are not free-demo acceptance requirements.
 
 ## Acceptance criteria
 
 Staging passes only when all applicable criteria are objectively demonstrated:
 
-- Render staging is separate from production, uses the declared persistent disk, and runs one SQLite-backed instance/worker.
-- `/health` confirms database connectivity and `/cicids2017/ready` reflects the database plus model state without exposing sensitive diagnostics.
+- Render staging is separate from production, uses the free plan with no disk, and runs one SQLite-backed instance/worker.
+- `/health` confirms database connectivity; `/cicids2017/ready` is checked only when hosted-model readiness is separately approved.
 - Auth0 validates issuer, audience, signature, expiry, and permissions; unauthenticated and invalid-token requests fail safely.
 - Two authenticated users cannot read, modify, search, correlate, graph, retrieve through Copilot, export, or download reports/PDFs belonging to the other user.
-- Tenant data, reports, and approved cache state survive restart.
+- Tenant data, reports, and in-memory state are explicitly disposable in free staging and may be lost after restart or redeployment; durable survival is not claimed.
 - With the hosted model gate false or unset, no hosted model cache is reused or downloaded and model readiness/prediction fail safely.
 - If model-backed staging is approved, the artifact is retrieved only from an approved private HTTPS host, verified against the configured SHA-256 before deserialization, and rejected on redirect, size, timeout, checksum, or validation failure.
 - Frontend login/logout, callback, account switching, loading, empty, unauthorized, API-error, and normal feature flows work from the configured origin only.
@@ -98,7 +100,7 @@ Stop the execution and do not declare staging accepted if any of the following o
 - Any backend secret appears in Vercel/Vite configuration, frontend output, logs, errors, or browser requests.
 - CORS accepts an unapproved origin, or Auth0 accepts an invalid issuer/audience/signature/expiry/permission.
 - A tenant can access another tenant’s records, graph, Copilot evidence, report, PDF, or response action.
-- SQLite data or reports disappear after restart, backup integrity fails, or multiple workers/instances are required.
+- SQLite requires the declared single-instance/single-worker topology; an unexpected paid resource, disk, multiple worker, or multiple instance is a failure of the free-demo configuration.
 - `/health` or `/cicids2017/ready` is misleading, exposes sensitive details, or reports readiness while required dependencies are unavailable.
 - Any required smoke test or rollback validation fails.
 
