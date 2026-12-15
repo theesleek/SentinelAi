@@ -4,7 +4,8 @@ from typing import Optional
 from backend.app.database import get_event_by_id
 from backend.app.models import ExplainRequest, ExplainResponse, FeatureContribution
 from backend.ml.service import default_detection_service
-from backend.ml.explain.explainer import ShapExplainer, ExplainerException
+from backend.ml.explain.explainer import ExplainerException, ShapExplainer
+from backend.ml.lazy import LazyService
 
 logger = logging.getLogger("sentinelai-x.explain")
 
@@ -143,4 +144,7 @@ class ExplainService:
                 prediction_score=0.0
             )
 
-default_explain_service = ExplainService()
+default_explain_service = LazyService(
+    ExplainService,
+    "ExplainService",
+)

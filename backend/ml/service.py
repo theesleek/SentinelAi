@@ -1,11 +1,11 @@
+from __future__ import annotations
+
 import logging
 import os
 from typing import Any, Dict, List, Optional
 from backend.app.database import get_all_events, get_event_by_id, update_events
 from backend.app.models import CanonicalEvent, DetectResponse, DetectionResult, EventStatus
-from backend.ml.anomaly_detector import DEFAULT_ARTIFACT_PATH, IsolationForestAnomalyDetector
-from backend.ml.base import BaseDetector
-from backend.ml.supervised_classifier import SupervisedThreatClassifier
+from backend.ml.lazy import LazyService
 
 logger = logging.getLogger("sentinelai-x.detection")
 
@@ -17,6 +17,12 @@ class DetectionService:
     """
 
     def __init__(self, auto_load_defaults: bool = True):
+        from backend.ml.anomaly_detector import (
+            DEFAULT_ARTIFACT_PATH,
+            IsolationForestAnomalyDetector,
+        )
+        from backend.ml.supervised_classifier import SupervisedThreatClassifier
+
         self._models: Dict[str, BaseDetector] = {}
         self._default_model_name: str = "IsolationForest_Baseline_v1"
 
@@ -139,5 +145,9 @@ class DetectionService:
         )
 
 
-# Global singleton instance for use in FastAPI routes
-default_detection_service = DetectionService()
+# Lazy singleton for use in FastAPI routes. Importing this module does not
+# import scikit-learn or construct/load model artifacts.
+default_detection_service = LazyService(
+    DetectionService,
+    "DetectionService",
+)

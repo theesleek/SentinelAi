@@ -17,9 +17,6 @@ from urllib.parse import urlparse
 
 import requests
 
-from backend.ml import cicids2017_binary
-
-
 logger = logging.getLogger("sentinelai-x.cicids2017-artifact")
 _PREPARE_LOCK = RLock()
 _SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
@@ -222,6 +219,8 @@ def _restrict_permissions(path: Path) -> None:
 
 def validate_cicids2017_artifact(path: str | Path):
     """Load and validate the artifact against application-owned expectations."""
+    from backend.ml import cicids2017_binary
+
     artifact = Path(path)
     try:
         model = cicids2017_binary.load_cicids2017_binary_model(artifact)

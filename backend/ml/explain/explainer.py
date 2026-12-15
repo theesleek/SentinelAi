@@ -1,11 +1,12 @@
+from __future__ import annotations
+
 import logging
 from typing import Any, Dict, List, Tuple
-import numpy as np
-import shap
+from typing import TYPE_CHECKING
 
-from backend.app.models import CanonicalEvent
-from backend.ml.base import BaseDetector
-from backend.ml.feature_extractor import EventFeatureExtractor
+if TYPE_CHECKING:
+    from backend.ml.base import BaseDetector
+    from backend.ml.feature_extractor import EventFeatureExtractor
 
 logger = logging.getLogger("sentinelai-x.explain")
 
@@ -38,6 +39,13 @@ class ShapExplainer:
 
     def _initialize_explainer(self):
         """Initializes the appropriate SHAP explainer based on model type."""
+        try:
+            import shap
+        except ImportError as exc:
+            raise ExplainerException(
+                "SHAP explainability dependencies are unavailable."
+            ) from exc
+
         clf_type = type(self.clf).__name__
         
         try:
