@@ -1,7 +1,7 @@
 {
   "name": "frontend",
   "version": "1.0.0",
-  "description": "This directory is designated for the React + Tailwind CSS dashboard UI in later phases: - Security Monitoring & KPI metrics - Interactive Attack Graph Visualization (Cytoscape.js) - Financial & UPI Fraud Intelligence views - AI Security Copilot chat interface - Alert Center & Case Management",
+  "description": "SentinelAI X React/Vite analyst dashboard for command center, ingestion, alerts, incidents, attack graph, Copilot, and reports.",
   "main": "index.js",
   "scripts": {
     "dev": "vite",
