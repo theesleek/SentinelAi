@@ -448,7 +448,7 @@ class ContextBuilder:
                 and not ids["alerts"]
                 and bool(
                     re.search(
-                        r"\\b(top|highest|highest risk|critical|biggest|most risky)\\b",
+                        r"\b(top|highest|highest risk|critical|biggest|most risky)\b",
                         query.lower(),
                     )
                 )
