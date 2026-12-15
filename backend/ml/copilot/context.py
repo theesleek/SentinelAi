@@ -214,7 +214,7 @@ class ContextBuilder:
             "security best practice", "security best practices",
         )
         if any(
-            re.search(r"\\b" + re.escape(term.strip()) + r"\\b", current)
+            re.search(r"\b" + re.escape(term.strip()) + r"\b", current)
             for term in security_knowledge_terms
         ):
             return "SECURITY_KNOWLEDGE_QUERY"
