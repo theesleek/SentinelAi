@@ -520,11 +520,64 @@ class TestCopilotAPI:
             "Guide me through the working of this platform.",
             "Explain SentinelAI X.",
             "How does this platform work?",
+            "ow does this platform work?",
             "Walk me through the modules.",
         ]
 
         for query in queries:
             assert builder.classify_intent(query) == "PLATFORM_GUIDE"
+
+    def test_platform_module_questions_use_product_documentation(self):
+        builder = ContextBuilder()
+        queries = [
+            "What does the Command Center do?",
+            "Explain the Detection module.",
+            "Describe the Attack Graph.",
+            "What is the purpose of Copilot?",
+            "How do I use Reports?",
+        ]
+        for query in queries:
+            assert builder.classify_intent(query) == "PLATFORM_GUIDE"
+
+    def test_cybersecurity_concepts_do_not_require_tenant_records(self, test_db):
+        builder = ContextBuilder()
+        queries = [
+            "What is lateral movement?",
+            "Explain zero trust architecture.",
+            "How does phishing work?",
+            "What is the difference between EDR and XDR?",
+            "Explain SQL injection and how to prevent it.",
+        ]
+        for query in queries:
+            assert builder.classify_intent(query) == "SECURITY_KNOWLEDGE_QUERY"
+            context = builder.build_context(query, db_path=test_db)
+            assert context["context_type"] == "general_cybersecurity_knowledge"
+            assert context["sources"] == ["GeneralSecurityKnowledge"]
+            assert context["evidence"] == []
+
+    def test_general_cybersecurity_question_invokes_llm_without_live_evidence(self, test_db):
+        service = CopilotService(
+            config=CopilotConfig(api_key="mock_key"),
+            provider=MockLLMProvider(),
+        )
+        response = service.query(
+            CopilotQueryRequest(query="What is lateral movement?"),
+            db_path=test_db,
+        )
+        assert response.status == "success"
+        assert response.context_status == "CONTEXT_AVAILABLE"
+        assert response.provider_status == "AVAILABLE"
+        assert response.sources == ["GeneralSecurityKnowledge"]
+        assert response.evidence == []
+        assert "MOCK_RESPONSE" in response.answer
+
+    def test_unrelated_question_still_requires_supported_context(self, copilot_service, test_db):
+        response = copilot_service.query(
+            CopilotQueryRequest(query="What is the weather like today?"),
+            db_path=test_db,
+        )
+        assert response.context_status == "INSUFFICIENT_CONTEXT"
+        assert response.provider_status == "NOT_REQUESTED"
 
     def test_platform_guide_uses_bounded_docs_without_security_records(self, test_db):
         captured = {}

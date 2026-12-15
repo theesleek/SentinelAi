@@ -74,7 +74,12 @@ class CopilotService:
                 and not incident_ids
                 and not graph_paths
                 and not evidence
-                and intent not in {"SECURITY_OVERVIEW", "PLATFORM_GUIDE", "INVESTIGATION_GUIDE"}
+                and intent not in {
+                    "SECURITY_OVERVIEW",
+                    "PLATFORM_GUIDE",
+                    "INVESTIGATION_GUIDE",
+                    "SECURITY_KNOWLEDGE_QUERY",
+                }
             )
             
             if is_empty:

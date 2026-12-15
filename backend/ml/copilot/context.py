@@ -148,8 +148,14 @@ class ContextBuilder:
         platform_guide_patterns = (
             r"\bguide me through\b.*\b(platform|modules|system|sentinelai)\b",
             r"\bwalk me through\b.*\b(platform|modules|system|sentinelai)\b",
+            # Accept natural variants and minor leading-word typos such as
+            # "ow does this platform work" without weakening evidence routing.
+            r"\bdoes\b.*\b(platform|system|workspace|sentinelai)\b.*\bwork\b",
             r"\bhow does\b.*\b(platform|sentinelai)\b.*\bwork\b",
             r"\bhow do i use\b.*\b(platform|sentinelai)\b",
+            r"\bhow can i use\b.*\b(platform|sentinelai)\b",
+            r"\b(?:what does|explain|describe|purpose of|tell me about)\b.*\b(command center|data ingestion|detection|behavioral analytics|risk|alerts?|incidents?|attack graph|copilot|reports?)\b",
+            r"\b(?:how|where)\b.*\b(?:use|find|open|navigate)\b.*\b(command center|data ingestion|detection|behavioral analytics|risk|alerts?|incidents?|attack graph|copilot|reports?)\b",
             r"\bexplain\b.*\bsentinelai(?: x)?\b",
             r"\bwhat is\b.*\bsentinelai(?: x)?\b",
         )
@@ -187,6 +193,28 @@ class ContextBuilder:
             return "CORRELATION_OVERVIEW"
         if any(term in current for term in ("attack graph", "connected hosts", "relationships")):
             return "GRAPH_QUERY"
+
+        # Questions about cybersecurity concepts do not require a local alert or
+        # event. Allow the LLM to answer general domain knowledge while keeping
+        # live SentinelAI findings restricted to retrieved tenant evidence.
+        security_knowledge_terms = (
+            "cybersecurity", "cyber security", "infosec", "soc ", "siem",
+            "soar", "threat hunting", "threat intelligence", "threat model",
+            "malware", "ransomware", "phishing", "spear phishing", "zero day",
+            "vulnerability", "vulnerabilities", "exploit", "exploitation",
+            "mitre", "attack framework", "mitre att&ck", "cve", "cvss",
+            "zero trust", "firewall", "ids ", "ips ", "intrusion detection",
+            "intrusion prevention", "endpoint detection", "edr", "xdr",
+            "authentication", "authorization", "privilege escalation",
+            "lateral movement", "credential stuffing", "brute force",
+            "data exfiltration", "ddos", "denial of service", "sql injection",
+            "cross site scripting", "xss", "csrf", "ssrf", "network security",
+            "encryption", "cryptography", "incident response", "digital forensics",
+            "security control", "security controls", "security architecture",
+            "security best practice", "security best practices",
+        )
+        if any(term in current for term in security_knowledge_terms):
+            return "SECURITY_KNOWLEDGE_QUERY"
         return "UNKNOWN"
     
     def extract_ids(self, query: str, db_path: Optional[str] = None) -> Dict[str, List[str]]:
@@ -358,6 +386,18 @@ class ContextBuilder:
                 ),
                 "evidence": [],
                 "sources": ["PlatformDocumentation"],
+            }
+        if intent == "SECURITY_KNOWLEDGE_QUERY":
+            return {
+                "intent": intent,
+                "context_type": "general_cybersecurity_knowledge",
+                "knowledge_scope": (
+                    "General cybersecurity concepts and defensive security guidance. "
+                    "This is not telemetry, an alert, a finding, or a configuration value "
+                    "from the current SentinelAI tenant."
+                ),
+                "evidence": [],
+                "sources": ["GeneralSecurityKnowledge"],
             }
 
         history_text = [
