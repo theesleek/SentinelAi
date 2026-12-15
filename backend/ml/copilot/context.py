@@ -203,7 +203,7 @@ class ContextBuilder:
             "malware", "ransomware", "phishing", "spear phishing", "zero day",
             "vulnerability", "vulnerabilities", "exploit", "exploitation",
             "mitre", "attack framework", "mitre att&ck", "cve", "cvss",
-            "zero trust", "firewall", "ids ", "ips ", "intrusion detection",
+            "zero trust", "firewall", "intrusion detection",
             "intrusion prevention", "endpoint detection", "edr", "xdr",
             "authentication", "authorization", "privilege escalation",
             "lateral movement", "credential stuffing", "brute force",
@@ -213,7 +213,10 @@ class ContextBuilder:
             "security control", "security controls", "security architecture",
             "security best practice", "security best practices",
         )
-        if any(term in current for term in security_knowledge_terms):
+        if any(
+            re.search(r"\\b" + re.escape(term.strip()) + r"\\b", current)
+            for term in security_knowledge_terms
+        ):
             return "SECURITY_KNOWLEDGE_QUERY"
         return "UNKNOWN"
     
