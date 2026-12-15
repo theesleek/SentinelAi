@@ -7,7 +7,12 @@ from backend.app.database import (
     get_all_events,
     get_events_by_entity,
 )
-from backend.ml.alerts.database import get_alert_by_id, get_alerts
+from backend.ml.alerts.database import (
+    get_alert_by_id,
+    get_alerts,
+    get_alerts_by_risk,
+    get_alert_stats,
+)
 from backend.ml.incidents.database import get_incident_by_id
 from backend.ml.graph.service import default_graph_service
 from backend.ml.risk.service import default_risk_service
@@ -26,7 +31,14 @@ PLATFORM_GUIDE = (
     },
     {
         "module": "Command Center",
-        "description": "The operational overview brings together current event, alert, incident, risk, and investigation signals for triage.",
+        "description": (
+            "The current dashboard displays KPI counts for total events, total alerts, critical alerts, "
+            "and graph entities; up to six recent alert cards; and an alert severity matrix. It loads "
+            "these from alert list/statistics, backend health, and graph-summary APIs. In the current "
+            "UI the alert cards are display-only, and the visible search and filter controls are "
+            "placeholders rather than working filters. Use the Alerts module to select an alert, view "
+            "its details, and create an incident."
+        ),
     },
     {
         "module": "Data Ingestion",
@@ -46,7 +58,13 @@ PLATFORM_GUIDE = (
     },
     {
         "module": "Alerts",
-        "description": "Alerts presents suspicious activity, severity, risk, lifecycle state, and related evidence for analyst review and correlation.",
+        "description": (
+            "The Alert Inbox lists alert records. Selecting an alert opens its details, including "
+            "description, severity, risk score, timestamp, entity context, and available evidence. "
+            "The detail view supports creating an incident from the selected alert. It also exposes "
+            "SOAR recommendations with manual approve/reject status and a simulation action; the "
+            "simulation is not a real-world response execution."
+        ),
     },
     {
         "module": "Incidents",
@@ -424,18 +442,51 @@ class ContextBuilder:
         }
 
         if intent in {"SECURITY_OVERVIEW", "ALERT_QUERY", "CORRELATION_OVERVIEW"}:
-            all_alerts = get_alerts(limit=100, db_path=db_path)
+            alert_stats = get_alert_stats(db_path=db_path)
+            is_top_risk_query = (
+                intent == "ALERT_QUERY"
+                and not ids["alerts"]
+                and bool(
+                    re.search(
+                        r"\\b(top|highest|highest risk|critical|biggest|most risky)\\b",
+                        query.lower(),
+                    )
+                )
+            )
             if intent == "ALERT_QUERY" and ids["alerts"]:
                 candidates = [get_alert_by_id(item, db_path=db_path) for item in ids["alerts"]]
                 selected_alerts = [item for item in candidates if item]
+            elif is_top_risk_query:
+                # Rank in SQL across the complete tenant alert table. Do not first
+                # truncate to the 100 most recently updated alerts.
+                selected_alerts = get_alerts_by_risk(limit=MAX_ALERTS, db_path=db_path)
+                context["alert_ranking"] = {
+                    "ranking_basis": "risk_score descending",
+                    "scope": "complete tenant alert table",
+                    "total_alerts": alert_stats["total_alerts"],
+                    "returned_alerts": len(selected_alerts),
+                    "complete_ranking": True,
+                }
             else:
-                selected_alerts = sorted(all_alerts, key=lambda item: item.risk_score, reverse=True)[:MAX_ALERTS]
+                all_alerts = get_alerts(limit=100, db_path=db_path)
+                selected_alerts = sorted(
+                    all_alerts,
+                    key=lambda item: item.risk_score,
+                    reverse=True,
+                )[:MAX_ALERTS]
+                context["alert_ranking"] = {
+                    "ranking_basis": "risk_score descending",
+                    "scope": "up to 100 most recently updated tenant alerts",
+                    "total_alerts": alert_stats["total_alerts"],
+                    "returned_alerts": len(selected_alerts),
+                    "complete_ranking": False,
+                }
             for alert in selected_alerts:
                 self._append_alert(context, alert, db_path)
             context["alert_stats"] = {
-                "total_alerts": len(all_alerts),
-                "critical_alerts": sum(item.severity.value == "CRITICAL" for item in all_alerts),
-                "high_alerts": sum(item.severity.value == "HIGH" for item in all_alerts),
+                "total_alerts": alert_stats["total_alerts"],
+                "critical_alerts": alert_stats["by_severity"].get("CRITICAL", 0),
+                "high_alerts": alert_stats["by_severity"].get("HIGH", 0),
             }
             context["top_alerts"] = context["alerts"][:MAX_ALERTS]
             self._unique_append(context["sources"], "SystemOverview" if intent == "SECURITY_OVERVIEW" else "AlertIndex")

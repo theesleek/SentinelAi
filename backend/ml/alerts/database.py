@@ -124,6 +124,21 @@ def get_alerts(
         rows = cursor.fetchall()
         return [_row_to_alert(r) for r in rows]
 
+def get_alerts_by_risk(limit: int = 8, db_path: Optional[str] = None) -> List[Alert]:
+    """Return the highest-risk alerts across the full tenant alert table."""
+    if limit < 1:
+        raise ValueError("limit must be a positive integer.")
+    init_alerts_db(db_path)
+    with get_connection(db_path) as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT * FROM alerts ORDER BY risk_score DESC, updated_at DESC, alert_id ASC LIMIT ?",
+            (limit,),
+        )
+        rows = cursor.fetchall()
+        return [_row_to_alert(row) for row in rows]
+
+
 def get_active_alerts_by_entity(entity_id: str, db_path: Optional[str] = None) -> List[Alert]:
     """Get non-closed alerts for an entity for correlation window checks."""
     init_alerts_db(db_path)

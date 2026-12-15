@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 from backend.app.models import CanonicalEvent, AlertStatus, CopilotQueryRequest, IncidentCreateRequest
 from backend.app.database import save_events
-from backend.ml.alerts.database import save_alert
+from backend.ml.alerts.database import save_alert, get_alerts_by_risk
 from backend.app.models import Alert, SeverityLevel
 from backend.ml.copilot.provider import MockLLMProvider
 from backend.ml.copilot.service import CopilotService
@@ -578,6 +578,79 @@ class TestCopilotAPI:
         )
         assert response.context_status == "INSUFFICIENT_CONTEXT"
         assert response.provider_status == "NOT_REQUESTED"
+
+
+
+    def test_highest_risk_alert_query_ranks_across_entire_tenant_table(self, test_db):
+        now = datetime.now(timezone.utc)
+        # Place the highest-risk alert outside the 100 most recently updated
+        # records. A recency-first retrieval would miss it.
+        older_high_risk = Alert(
+            alert_id="ALT-OLDER-HIGHEST",
+            title="Older highest-risk alert",
+            description="High risk but old update timestamp",
+            severity=SeverityLevel.CRITICAL,
+            risk_score=99.0,
+            status=AlertStatus.NEW,
+            created_at=now,
+            updated_at=now.replace(year=now.year - 1),
+            primary_entity_id="user_older",
+            primary_entity_type="user",
+        )
+        save_alert(older_high_risk, db_path=test_db)
+        for index in range(101):
+            timestamp = now.replace(microsecond=index)
+            save_alert(
+                Alert(
+                    alert_id=f"ALT-RECENT-{index:03d}",
+                    title=f"Recent alert {index}",
+                    description="Lower risk recent alert",
+                    severity=SeverityLevel.MEDIUM,
+                    risk_score=20.0 + (index % 10),
+                    status=AlertStatus.NEW,
+                    created_at=timestamp,
+                    updated_at=timestamp,
+                    primary_entity_id=f"user_recent_{index}",
+                    primary_entity_type="user",
+                ),
+                db_path=test_db,
+            )
+
+        response = CopilotService(
+            config=CopilotConfig(api_key="mock_key"),
+            provider=MockLLMProvider(),
+        ).query(
+            CopilotQueryRequest(query="What are my highest-risk alerts?"),
+            db_path=test_db,
+        )
+
+        assert response.context_status == "CONTEXT_AVAILABLE"
+        assert response.relevant_alert_ids[0] == "ALT-OLDER-HIGHEST"
+        assert len(response.relevant_alert_ids) == 8
+        context = ContextBuilder().build_context(
+            "What are my highest-risk alerts?",
+            db_path=test_db,
+        )
+        assert context["alert_ranking"]["scope"] == "complete tenant alert table"
+        assert context["alert_ranking"]["total_alerts"] == 102
+        assert context["alert_ranking"]["complete_ranking"] is True
+
+    def test_platform_documentation_matches_current_command_center_ui(self, test_db):
+        context = ContextBuilder().build_context(
+            "What does the Command Center do?",
+            db_path=test_db,
+        )
+        docs = {
+            item["module"]: item["description"]
+            for item in context["platform_documentation"]
+        }
+        command_center = docs["Command Center"].lower()
+        alerts = docs["Alerts"].lower()
+        assert "display-only" in command_center
+        assert "placeholders" in command_center
+        assert "use the alerts module" in command_center
+        assert "selecting an alert opens its details" in alerts
+        assert "simulation is not a real-world response execution" in alerts
 
     def test_platform_guide_uses_bounded_docs_without_security_records(self, test_db):
         captured = {}
