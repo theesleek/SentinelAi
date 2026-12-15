@@ -382,6 +382,7 @@ def test_request_body_size_limit_rejects_oversized_chunked_body(monkeypatch):
         {"type": "http.request", "body": b"x", "more_body": False},
     ]
     sent = []
+    app_received = []
 
     async def receive():
         return messages.pop(0)
@@ -389,10 +390,16 @@ def test_request_body_size_limit_rejects_oversized_chunked_body(monkeypatch):
     async def send(message):
         sent.append(message)
 
-    async def unexpected_app(_scope, _receive, _send):
-        pytest.fail("Oversized body reached the application.")
+    async def consuming_app(_scope, app_receive, _send):
+        while True:
+            message = await app_receive()
+            app_received.append(message)
+            if message["type"] == "http.disconnect":
+                return
+            if not message.get("more_body", False):
+                return
 
-    middleware = MaxRequestBodySizeMiddleware(unexpected_app)
+    middleware = MaxRequestBodySizeMiddleware(consuming_app)
     asyncio.run(
         middleware(
             {"type": "http", "method": "POST", "headers": []},
@@ -402,6 +409,45 @@ def test_request_body_size_limit_rejects_oversized_chunked_body(monkeypatch):
     )
 
     assert sent[0]["status"] == 413
+    assert sent[1]["body"] == (
+        b'{"detail":"Request body exceeds the configured size limit."}'
+    )
+    assert len(app_received) == 2
+    assert app_received[0]["body"] == b"x" * (2 * 1024 * 1024)
+    assert app_received[1]["type"] == "http.disconnect"
+
+
+def test_security_headers_are_present_on_api_responses(auth_client):
+    client, _ = auth_client
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["x-frame-options"] == "DENY"
+    assert response.headers["referrer-policy"] == "strict-origin-when-cross-origin"
+    assert response.headers["permissions-policy"] == (
+        "camera=(), microphone=(), geolocation=()"
+    )
+
+
+def test_copilot_rate_limiter_removes_expired_subject_entries(monkeypatch):
+    from backend.app.main import _copilot_requests, _enforce_copilot_rate_limit
+
+    clock = [100.0]
+    monkeypatch.setattr("backend.app.main.time.monotonic", lambda: clock[0])
+    monkeypatch.setenv("COPILOT_RATE_LIMIT_PER_MINUTE", "10")
+    _copilot_requests.clear()
+
+    _enforce_copilot_rate_limit("expired-subject")
+    assert "expired-subject" in _copilot_requests
+
+    clock[0] = 161.0
+    _enforce_copilot_rate_limit("active-subject")
+
+    assert "expired-subject" not in _copilot_requests
+    assert list(_copilot_requests) == ["active-subject"]
+    _copilot_requests.clear()
+
 
 
 def test_application_log_formatter_emits_json():

@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - staging/auth0-preview
+      - 'security/**'
   pull_request:
     branches:
       - main
