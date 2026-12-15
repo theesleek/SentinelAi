@@ -414,11 +414,80 @@ def test_request_body_size_limit_rejects_oversized_chunked_body(monkeypatch):
     )
     assert len(app_received) == 2
     assert app_received[0]["body"] == b"x" * (2 * 1024 * 1024)
-    assert app_received[1] == {
-        "type": "http.request",
-        "body": b"",
-        "more_body": False,
+    assert app_received[1] == {"type": "http.disconnect"}
+
+
+
+
+
+def test_request_body_size_limit_rejects_malformed_content_length(monkeypatch):
+    from backend.app.main import MaxRequestBodySizeMiddleware
+
+    monkeypatch.setenv("MAX_UPLOAD_SIZE_MB", "1")
+    monkeypatch.setenv("MAX_REQUEST_SIZE_MB", "2")
+    sent = []
+
+    async def unexpected_receive():
+        pytest.fail("Malformed Content-Length must be rejected before reading.")
+
+    async def send(message):
+        sent.append(message)
+
+    async def unexpected_app(_scope, _receive, _send):
+        pytest.fail("Malformed Content-Length must not reach the application.")
+
+    middleware = MaxRequestBodySizeMiddleware(unexpected_app)
+    asyncio.run(
+        middleware(
+            {
+                "type": "http",
+                "method": "POST",
+                "headers": [(b"content-length", b"1x")],
+            },
+            unexpected_receive,
+            send,
+        )
+    )
+
+    assert sent[0]["status"] == 400
+    assert json.loads(sent[1]["body"]) == {
+        "detail": "Invalid Content-Length header."
     }
+
+
+def test_request_body_size_limit_rejects_conflicting_content_lengths(monkeypatch):
+    from backend.app.main import MaxRequestBodySizeMiddleware
+
+    monkeypatch.setenv("MAX_UPLOAD_SIZE_MB", "1")
+    monkeypatch.setenv("MAX_REQUEST_SIZE_MB", "2")
+    sent = []
+
+    async def unexpected_receive():
+        pytest.fail("Conflicting Content-Length values must be rejected before reading.")
+
+    async def send(message):
+        sent.append(message)
+
+    async def unexpected_app(_scope, _receive, _send):
+        pytest.fail("Conflicting Content-Length values must not reach the application.")
+
+    middleware = MaxRequestBodySizeMiddleware(unexpected_app)
+    asyncio.run(
+        middleware(
+            {
+                "type": "http",
+                "method": "POST",
+                "headers": [
+                    (b"content-length", b"10"),
+                    (b"content-length", b"11"),
+                ],
+            },
+            unexpected_receive,
+            send,
+        )
+    )
+
+    assert sent[0]["status"] == 400
 
 
 def test_security_headers_are_present_on_api_responses(auth_client):

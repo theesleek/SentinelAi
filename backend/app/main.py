@@ -239,14 +239,10 @@ class MaxRequestBodySizeMiddleware:
                 received_bytes += len(message.get("body", b""))
                 if received_bytes > max_bytes:
                     oversized = True
-                    # Stop the downstream parser and send one bounded response.
-                    # No unbounded bytearray or duplicate body copy is retained.
+                    # Stop downstream request parsing. The application must not
+                    # execute a route handler against a truncated request body.
                     await self._send_too_large(send)
-                    return {
-                        "type": "http.request",
-                        "body": b"",
-                        "more_body": False,
-                    }
+                    return {"type": "http.disconnect"}
             return message
 
         async def guarded_send(message):
@@ -255,7 +251,13 @@ class MaxRequestBodySizeMiddleware:
             if not oversized:
                 await send(message)
 
-        await self.app(scope, limited_receive, guarded_send)
+        try:
+            await self.app(scope, limited_receive, guarded_send)
+        except Exception:
+            if not oversized:
+                raise
+            # The downstream request parser may raise on http.disconnect. The
+            # 413 has already been sent, so do not turn this into an app error.
 
     @staticmethod
     async def _send_invalid_content_length(send):
