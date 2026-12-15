@@ -23,6 +23,7 @@ class Auth0Settings:
 class AuthenticatedUser:
     subject: str
     permissions: frozenset[str]
+    issuer: str = ""
 
 
 def get_auth0_settings() -> Auth0Settings:
@@ -144,6 +145,7 @@ def get_current_user(
         )
 
     claims = verify_access_token(token.strip())
+    settings = get_auth0_settings()
     raw_permissions = claims.get("permissions", [])
     permissions = (
         {permission for permission in raw_permissions if isinstance(permission, str)}
@@ -172,6 +174,7 @@ def get_current_user(
     return AuthenticatedUser(
         subject=subject,
         permissions=frozenset(permissions),
+        issuer=settings.issuer,
     )
 
 

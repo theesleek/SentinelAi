@@ -39,6 +39,7 @@ ALL_PERMISSIONS = [
 
 PROTECTED_REQUESTS = [
     ("GET", "/events?limit=10", None),
+    ("GET", "/pilot/postgres/events?limit=10", None),
     ("GET", "/detect/models", None),
     ("GET", "/behavior/profiles", None),
     ("GET", "/risk/entity/test_entity", None),

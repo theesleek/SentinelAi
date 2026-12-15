@@ -60,6 +60,10 @@ from backend.ml.cicids2017_artifact import (
     ArtifactPreparationError,
     prepare_cicids2017_artifact,
 )
+from backend.app.database_engine import dispose_database_engine
+from backend.app.postgres_events import read_postgres_events
+from sqlalchemy.exc import SQLAlchemyError
+from backend.app.database_engine import DatabaseConfigurationError, TenantContextError
 
 
 
@@ -261,7 +265,7 @@ class MaxRequestBodySizeMiddleware:
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def _application_lifespan(app: FastAPI):
     """Initializes persisted system resources on startup."""
     _configured_size_limits_mb()
     sentinel_env = os.getenv("SENTINEL_ENV", "").strip().lower()
@@ -304,6 +308,16 @@ async def lifespan(app: FastAPI):
         logger.info("Tenant mode enabled; tenant graphs rebuild lazily after authenticated access.")
     logger.info("SentinelAI X database initialized successfully.")
     yield
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Run startup/shutdown while always disposing the SQLAlchemy engine."""
+    try:
+        async with _application_lifespan(app):
+            yield
+    finally:
+        dispose_database_engine()
 
 
 app = FastAPI(
@@ -525,6 +539,28 @@ def get_events(
     Retrieves stored normalized CanonicalEvents from SQLite with pagination.
     """
     return get_all_events(limit=limit, offset=offset, db_path=_user_db_path(user))
+
+
+@app.get(
+    "/pilot/postgres/events",
+    response_model=List[CanonicalEvent],
+    tags=["PostgreSQL pilot"],
+    summary="Read tenant-scoped events from PostgreSQL",
+)
+def get_postgres_pilot_events(
+    limit: int = Query(50, ge=1, le=1000, description="Max number of events to return"),
+    offset: int = Query(0, ge=0, description="Offset for pagination"),
+    user: AuthenticatedUser = Depends(require_permission("events:read")),
+):
+    """Read tenant-scoped PostgreSQL events without changing the SQLite /events route."""
+    try:
+        return read_postgres_events(user, limit=limit, offset=offset)
+    except (DatabaseConfigurationError, TenantContextError, SQLAlchemyError, ValueError) as exc:
+        logger.warning("PostgreSQL events pilot failed closed: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="PostgreSQL events pilot is unavailable.",
+        ) from exc
 
 
 @app.post("/detect", response_model=DetectResponse, tags=["Detection"])
