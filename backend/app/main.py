@@ -4,7 +4,7 @@ import json
 import logging
 import os
 import time
-from collections import defaultdict, deque
+from collections import deque
 from datetime import datetime, timezone
 from threading import Lock
 from typing import List, Optional
@@ -91,7 +91,7 @@ if not logger.handlers:
 logger.propagate = False
 
 _copilot_rate_lock = Lock()
-_copilot_requests: dict[str, deque[float]] = defaultdict(deque)
+_copilot_requests: dict[str, deque[float]] = {}
 
 
 def _user_db_path(user: AuthenticatedUser) -> str:
@@ -122,9 +122,15 @@ def _enforce_copilot_rate_limit(subject: str) -> None:
     now = time.monotonic()
     cutoff = now - 60.0
     with _copilot_rate_lock:
-        requests = _copilot_requests[subject]
-        while requests and requests[0] <= cutoff:
-            requests.popleft()
+        # Remove idle subjects as well as expired timestamps. Without this sweep,
+        # every distinct authenticated subject leaves a permanent dictionary key.
+        for tracked_subject, tracked_requests in list(_copilot_requests.items()):
+            while tracked_requests and tracked_requests[0] <= cutoff:
+                tracked_requests.popleft()
+            if not tracked_requests:
+                del _copilot_requests[tracked_subject]
+
+        requests = _copilot_requests.setdefault(subject, deque())
         if len(requests) >= limit:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -189,6 +195,8 @@ def _validate_production_origins() -> None:
 
 
 class MaxRequestBodySizeMiddleware:
+    """Enforce request-size limits without buffering the complete body in memory."""
+
     def __init__(self, app):
         self.app = app
 
@@ -199,56 +207,70 @@ class MaxRequestBodySizeMiddleware:
 
         _, request_limit_mb = _configured_size_limits_mb()
         max_bytes = request_limit_mb * 1024 * 1024
-        headers = dict(scope.get("headers", []))
-        content_length = headers.get(b"content-length")
-        if content_length:
+        content_lengths = [
+            value
+            for name, value in scope.get("headers", [])
+            if name.lower() == b"content-length"
+        ]
+        if len(set(content_lengths)) > 1:
+            await self._send_invalid_content_length(send)
+            return
+
+        if content_lengths:
             try:
-                declared_size = int(content_length)
-            except ValueError:
-                response_body = b'{"detail":"Invalid Content-Length header."}'
-                await send({
-                    "type": "http.response.start",
-                    "status": 400,
-                    "headers": [
-                        (b"content-type", b"application/json"),
-                        (b"content-length", str(len(response_body)).encode("ascii")),
-                    ],
-                })
-                await send({"type": "http.response.body", "body": response_body})
+                raw_length = content_lengths[0].decode("ascii").strip()
+                if not raw_length or not raw_length.isdecimal():
+                    raise ValueError("Content-Length must be a non-negative integer.")
+                declared_size = int(raw_length)
+            except (UnicodeDecodeError, ValueError):
+                await self._send_invalid_content_length(send)
                 return
             if declared_size > max_bytes:
                 await self._send_too_large(send)
                 return
 
-        body = bytearray()
-        while True:
+        received_bytes = 0
+        oversized = False
+
+        async def limited_receive():
+            nonlocal received_bytes, oversized
             message = await receive()
-            if message["type"] == "http.disconnect":
-                return
-            if message["type"] != "http.request":
-                continue
-            body.extend(message.get("body", b""))
-            if len(body) > max_bytes:
-                await self._send_too_large(send)
-                return
-            if not message.get("more_body", False):
-                break
+            if message["type"] == "http.request":
+                received_bytes += len(message.get("body", b""))
+                if received_bytes > max_bytes:
+                    oversized = True
+                    # Stop downstream request parsing. The application must not
+                    # execute a route handler against a truncated request body.
+                    await self._send_too_large(send)
+                    return {"type": "http.disconnect"}
+            return message
 
-        body_bytes = bytes(body)
-        body_sent = False
+        async def guarded_send(message):
+            # The downstream parser may reject the deliberately truncated body.
+            # Suppress any follow-up response because the 413 is already sent.
+            if not oversized:
+                await send(message)
 
-        async def replay_body():
-            nonlocal body_sent
-            if body_sent:
-                return await receive()
-            body_sent = True
-            return {
-                "type": "http.request",
-                "body": body_bytes,
-                "more_body": False,
-            }
+        try:
+            await self.app(scope, limited_receive, guarded_send)
+        except Exception:
+            if not oversized:
+                raise
+            # The downstream request parser may raise on http.disconnect. The
+            # 413 has already been sent, so do not turn this into an app error.
 
-        await self.app(scope, replay_body, send)
+    @staticmethod
+    async def _send_invalid_content_length(send):
+        response_body = b'{"detail":"Invalid Content-Length header."}'
+        await send({
+            "type": "http.response.start",
+            "status": 400,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(response_body)).encode("ascii")),
+            ],
+        })
+        await send({"type": "http.response.body", "body": response_body})
 
     @staticmethod
     async def _send_too_large(send):
@@ -262,6 +284,34 @@ class MaxRequestBodySizeMiddleware:
             ],
         })
         await send({"type": "http.response.body", "body": response_body})
+
+
+class SecurityHeadersMiddleware:
+    """Add browser-facing security headers without changing API behavior."""
+
+    _HEADERS = (
+        (b"x-content-type-options", b"nosniff"),
+        (b"x-frame-options", b"DENY"),
+        (b"referrer-policy", b"strict-origin-when-cross-origin"),
+        (b"permissions-policy", b"camera=(), microphone=(), geolocation=()"),
+        (b"strict-transport-security", b"max-age=31536000"),
+    )
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        async def send_with_security_headers(message):
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                present = {name.lower() for name, _ in headers}
+                for name, value in self._HEADERS:
+                    if name not in present:
+                        headers.append((name, value))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, send_with_security_headers)
 
 
 @asynccontextmanager
@@ -365,6 +415,8 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
     allow_headers=["Accept", "Authorization", "Content-Type"],
 )
+# Outer-most middleware so API errors and CORS preflight responses also receive headers.
+app.add_middleware(SecurityHeadersMiddleware)
 
 
 @app.api_route("/", methods=["GET", "HEAD"], tags=["System"])

@@ -5,9 +5,11 @@ on:
     branches:
       - main
       - staging/auth0-preview
+      - 'security/**'
   pull_request:
     branches:
       - main
+      - staging/auth0-preview
 
 permissions:
   contents: read
