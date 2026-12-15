@@ -42,7 +42,7 @@ Configure these only on the staging backend service. Values marked `sync:false` 
 | `GROQ_API_KEY` | Must remain unset; Groq-backed Copilot is disabled for strict ₹0/month staging. | Project owner/operator | Yes | Confirm absent without printing environment values. |
 | `GROQ_MODEL` | `groq/compound` may remain non-secret; it does not enable Copilot. | Project owner | No | Confirm no key is configured. |
 | Render disk | No disk; use the free plan and temporary `/tmp` paths. | Infrastructure operator | Yes | Confirm no disk, no paid plan, and no horizontal scaling. |
-| Start and health checks | Preserve the locked install, Uvicorn start command, and `/health` Render health check; use `/cicids2017/ready` separately for model readiness. | Infrastructure operator | Yes | Inspect deployment settings and query `/health` plus `/cicids2017/ready` when model readiness is approved. |
+| Start and health checks | Preserve the locked install, Uvicorn start command, `/health/live` Render liveness check, and `/health` database readiness check; use `/cicids2017/ready` separately for model readiness. | Infrastructure operator | Yes | Inspect deployment settings and query `/health/live` plus `/health`; query `/cicids2017/ready` only when model readiness is approved. |
 
 SQLite databases and reports use ephemeral `/tmp` paths in the current free demo. The current architecture is single-instance/single-worker for SQLite safety; data may disappear after sleep, restart, redeployment, replacement, or platform maintenance. Do not scale horizontally without a separately approved database architecture.
 
@@ -92,7 +92,7 @@ The following order is mandatory. Steps 4 onward are preparation instructions on
 
 Run only after deployment authorization and configuration are complete:
 
-1. Query `/health` and `/cicids2017/ready`; confirm database readiness and, only when approved, verified model readiness.
+1. Query `/health/live` and `/health`; confirm process liveness and database readiness. Query `/cicids2017/ready` only when approved, verified model readiness is in scope.
 2. Confirm protected routes reject unauthenticated requests and malformed/expired/wrong-issuer/wrong-audience tokens.
 3. Authenticate two distinct users. Ingest data for each and prove that events, alerts, incidents, evidence, graphs, Copilot retrieval, exports, reports, and PDFs cannot cross tenant boundaries by ID, filter, search, or modified request parameters.
 4. Exercise ingestion, detection, alert correlation, incident lifecycle, evidence attachment, graph refresh/inspection, Copilot grounding, report generation, and PDF download.

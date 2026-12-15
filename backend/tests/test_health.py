@@ -2,6 +2,34 @@ from fastapi.testclient import TestClient
 from backend.app import main as main_module
 
 
+def test_root_endpoint_returns_safe_service_identity(client: TestClient):
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert response.json() == {"service": "SentinelAI X", "status": "ok"}
+    assert "database" not in response.text
+    assert "path" not in response.text
+
+
+def test_root_head_endpoint_returns_success(client: TestClient):
+    response = client.head("/")
+
+    assert response.status_code == 200
+    assert response.content == b""
+
+
+def test_liveness_endpoint_does_not_depend_on_database(client: TestClient, monkeypatch):
+    def unavailable_database():
+        raise AssertionError("liveness must not query the database")
+
+    monkeypatch.setattr(main_module, "check_db_health", unavailable_database)
+
+    response = client.get("/health/live")
+
+    assert response.status_code == 200
+    assert response.json() == {"service": "SentinelAI X", "status": "alive"}
+
+
 def test_health_endpoint_success(client: TestClient):
     """Test that GET /health returns 200 and healthy platform status."""
     response = client.get("/health")

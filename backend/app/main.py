@@ -367,6 +367,18 @@ app.add_middleware(
 )
 
 
+@app.api_route("/", methods=["GET", "HEAD"], tags=["System"])
+def root():
+    """Return a small public service identity response for platform probes."""
+    return {"service": "SentinelAI X", "status": "ok"}
+
+
+@app.get("/health/live", tags=["System"])
+def liveness_check():
+    """Return process liveness without touching application dependencies."""
+    return {"service": "SentinelAI X", "status": "alive"}
+
+
 @app.get("/health", response_model=HealthResponse, tags=["System"])
 def health_check():
     """

@@ -36,7 +36,7 @@ Configure these on the staging backend only. Do not copy values from production 
 | `GROQ_API_KEY` | Must remain unset for strict ₹0/month staging; Copilot is disabled |
 | `GROQ_MODEL` | `groq/compound` may remain as a non-secret value; it does not enable Copilot |
 
-The Render service must retain the configuration from [render.staging.yaml](./render.staging.yaml): locked dependency installation with `pip install -r requirements.lock.txt`, the Uvicorn start command above, `plan: free`, `autoDeploy: false`, health check `/health`, no disk, and temporary `/tmp` paths. Query `/cicids2017/ready` separately only when model readiness is approved; it is not required for the current free demo. Data and reports may disappear after sleep, restart, redeployment, replacement, or platform maintenance.
+The Render service must retain the configuration from [render.staging.yaml](./render.staging.yaml): locked dependency installation with `pip install -r requirements.lock.txt`, the Uvicorn start command above, `plan: free`, `autoDeploy: false`, liveness check `/health/live`, database readiness check `/health`, no disk, and temporary `/tmp` paths. Query `/cicids2017/ready` separately only when model readiness is approved; it is not required for the current free demo. Data and reports may disappear after sleep, restart, redeployment, replacement, or platform maintenance.
 
 ### Model gate and private artifact
 
@@ -113,7 +113,7 @@ The following is the safe order. No step in this procedure was executed by this 
 
 Staging is accepted only if all applicable checks pass:
 
-- `/health` reports database connectivity and `/cicids2017/ready` reports readiness only when database and approved model requirements are satisfied.
+- `/health/live` reports process liveness, `/health` reports database connectivity, and `/cicids2017/ready` reports model readiness only when database and approved model requirements are satisfied.
 - Unauthenticated, expired, wrong-issuer, wrong-audience, invalid-signature, and insufficient-permission requests are rejected safely.
 - Two authenticated users can ingest and retrieve their own data but cannot access or modify the other user’s events, alerts, incidents, evidence, graph data, Copilot context, reports, or PDFs through IDs, filters, searches, or altered parameters.
 - Ingestion, detection, alert correlation, incident lifecycle, evidence links, graph refresh/inspection, Copilot grounding, report generation, and PDF download work for authorized data.

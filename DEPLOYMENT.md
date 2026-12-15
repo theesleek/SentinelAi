@@ -4,7 +4,7 @@ This runbook covers the separate production (`render.yaml`) and staging (`render
 
 ## Free demo staging
 
-The staging blueprint is intentionally a strict $0/month demo configuration: Vercel Hobby serves the static frontend and one Render Free instance serves the FastAPI backend. The staging service has `plan: free`, `autoDeploy: false`, and no Render disk. Do not add a paid plan, persistent disk, managed database, resource upgrade, or billing change for this configuration.
+The staging blueprint is intentionally a strict $0/month demo configuration: Vercel Hobby serves the static frontend and one Render Free instance serves the FastAPI backend. The staging service follows the `staging/auth0-preview` branch, has `plan: free`, `autoDeploy: false`, and no Render disk. Do not add a paid plan, persistent disk, managed database, resource upgrade, or billing change for this configuration.
 
 Free staging uses SQLite tenant databases under `/tmp/tenants`, the legacy SQLite path `/tmp/sentinelai-staging.db`, and generated reports under `/tmp/reports`. Tenant isolation remains enabled through the verified Auth0 subject and immutable per-database subject binding. These files are ephemeral: Render sleep, restart, redeployment, replacement, or platform maintenance can remove them. Free staging is therefore suitable for demonstrations and smoke checks only; it is not durable storage and must not be used as production persistence.
 
@@ -80,7 +80,7 @@ The browser requests these permissions; backend route authorization checks the c
 
 Development mode remains local: `SENTINEL_ENV=development` uses the local CORS defaults and does not require Auth0 configuration for application startup. Staging and production always require Auth0 configuration. `single_operator` additionally requires `SENTINEL_OPERATOR_SUBJECT`; tenant mode permits multiple verified subjects and isolates their databases.
 
-`/health` checks database connectivity and is the Render health check for staging. `/cicids2017/ready` is the separate model-readiness endpoint and returns ready only after the configured model is loaded and the database is available. Neither endpoint replaces authenticated API smoke tests or host-level checks.
+`/health/live` is the lightweight Render liveness check and does not depend on SQLite, Auth0, Groq, model downloads, or external services. `/health` checks database connectivity and remains the deeper application readiness check, returning `503` when SQLite is unavailable. `/cicids2017/ready` is the separate model-readiness endpoint and returns ready only after the configured model is loaded and the database is available. None of these endpoints replaces authenticated API smoke tests or host-level checks.
 The public `/health` response reports event cardinality only in development; staging and production return connectivity without dataset size.
 
 ## Data durability, backups, and rollback
@@ -115,7 +115,7 @@ Rollback the free staging release through the hosting provider to the prior know
 Before calling the current free demo staging release accepted:
 
 - Confirm startup succeeds with the pinned Python version, dependencies, Auth0 configuration, exact CORS origin, temporary storage paths, and model hosting disabled.
-- Confirm `/health` is healthy. Do not require `/cicids2017/ready`, model checksum or metadata validation, or CIC-IDS2017 inference while hosted-model configuration is not separately approved.
+- Confirm `/health/live` is healthy for process liveness and `/health` is healthy for database/application readiness. Do not require `/cicids2017/ready`, model checksum or metadata validation, or CIC-IDS2017 inference while hosted-model configuration is not separately approved.
 - Confirm an unauthenticated protected request returns 401, a valid Auth0 access token with the required permission succeeds, and invalid issuer, audience, signature, expiration, or permission cannot authorize access.
 - Exercise CSV upload below and above its configured limit, request-size enforcement, tenant isolation, and report creation/download during the current instance lifetime.
 - Do not require event or report persistence after restart. Explicitly treat SQLite tenant databases, generated reports, and any in-memory state as disposable and potentially lost after sleep, restart, redeployment, replacement, or platform maintenance.

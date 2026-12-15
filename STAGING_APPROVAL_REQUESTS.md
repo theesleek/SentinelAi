@@ -71,7 +71,7 @@ The operator must not enable `CICIDS2017_MODEL_HOSTED_USE_APPROVED` based on sto
 
 Please approve or reject the following project decisions for staging only:
 
-1. **Staging configuration:** Approve use of the separate `sentinelai-x-staging` Render Free service with no disk, ephemeral tenant-mode SQLite paths, bounded request limits, and `/health` service health check as defined in `render.staging.yaml`.
+1. **Staging configuration:** Approve use of the separate `sentinelai-x-staging` Render Free service with no disk, ephemeral tenant-mode SQLite paths, bounded request limits, `/health/live` liveness check, and `/health` database readiness check as defined in `render.staging.yaml`.
 2. **Auth0 configuration:** Approve a separate staging Auth0 SPA/API configuration, exact issuer/audience values, callback/logout/web origins, API RBAC, and permissions for test users. No production Auth0 application or origin should be reused without explicit approval.
 3. **Vercel configuration:** Approve a separate staging frontend using only `VITE_API_BASE_URL`, `VITE_AUTH0_DOMAIN`, `VITE_AUTH0_CLIENT_ID`, and `VITE_AUTH0_AUDIENCE`. Confirm that no backend secret or artifact credential is exposed through Vite variables.
 4. **Model gate:** Confirm that hosted model use remains disabled by default. Separately approve enabling it only if the model owner/rights holder has supplied the written private-hosting permission and the infrastructure operator has completed the private-storage controls.

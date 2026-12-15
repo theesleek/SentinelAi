@@ -2,11 +2,12 @@ services:
   - type: web
     name: sentinelai-x-staging
     runtime: python
+    branch: staging/auth0-preview
     plan: free
     autoDeploy: false
     buildCommand: pip install -r requirements.lock.txt
     startCommand: uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT
-    healthCheckPath: /health
+    healthCheckPath: /health/live
     envVars:
       - key: PYTHON_VERSION
         value: 3.11.9

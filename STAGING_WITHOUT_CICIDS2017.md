@@ -4,7 +4,7 @@
 
 **MODEL-INDEPENDENT FREE DEMO STAGING READY LOCALLY**
 
-The application process can start without the CIC-IDS2017 model. The current [render.staging.yaml](./render.staging.yaml) uses `/health` as its service health check, while `/cicids2017/ready` remains an explicit model-readiness endpoint and intentionally returns `503` when the model is unavailable. The current free demo does not require model readiness or inference.
+The application process can start without the CIC-IDS2017 model. The current [render.staging.yaml](./render.staging.yaml) uses `/health/live` as its service liveness check, while `/health` remains the database/application readiness endpoint and `/cicids2017/ready` remains an explicit model-readiness endpoint that intentionally returns `503` when the model is unavailable. The current free demo does not require model readiness or inference.
 
 ## Independent features
 
@@ -92,7 +92,7 @@ Free demo staging can be tested without CIC-IDS2017 as follows:
 ## Known limitations
 
 - CIC-IDS2017 prediction and model readiness remain unavailable by design while hosted use is not approved.
-- Free staging uses `/health` as the service health check; model readiness remains unavailable unless separately approved.
+- Free staging uses `/health/live` as the service liveness check and `/health` for database readiness; model readiness remains unavailable unless separately approved.
 - Copilot answer generation still depends on the configured Groq provider; evidence retrieval can be tested independently, but provider-backed answers may be unavailable.
 - Synthetic/sample data demonstrates application workflow only. It is not independent ML validation and must not be presented as real CIC-IDS2017 performance.
 - SQLite uses the documented single-instance/single-worker topology and ephemeral storage; data loss after restart or redeployment is expected.
@@ -102,7 +102,7 @@ Free demo staging can be tested without CIC-IDS2017 as follows:
 
 Before model-independent staging can proceed, the project owner/operator must:
 
-1. Confirm the free Render service uses `/health`, no disk, temporary paths, and the model gate false.
+1. Confirm the free Render service uses `/health/live`, no disk, temporary paths, and the model gate false.
 2. Configure staging Auth0/Vercel values and exact CORS origin.
 3. Confirm single-instance SQLite topology and document ephemeral data loss.
 4. Obtain explicit staging deployment authorization.

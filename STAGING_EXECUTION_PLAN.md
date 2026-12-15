@@ -4,7 +4,7 @@ This plan is the final operator-readiness gap assessment for staging. It is base
 
 ## Current configuration baseline
 
-The repository defines a separate Render staging service, `sentinelai-x-staging`, with Python `3.11.9`, locked dependency installation, the Uvicorn command `uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT`, `autoDeploy: false`, and health check `/health`. `/cicids2017/ready` remains the separate model-readiness endpoint.
+The repository defines a separate Render staging service, `sentinelai-x-staging`, with Python `3.11.9`, locked dependency installation, the Uvicorn command `uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT`, `autoDeploy: false`, and liveness check `/health/live`. `/health` remains the database/application readiness endpoint and `/cicids2017/ready` remains the separate model-readiness endpoint.
 
 Staging uses tenant isolation with ephemeral SQLite databases and reports on the Render Free local filesystem:
 
@@ -80,7 +80,7 @@ The service must remain single-instance/single-worker because it uses SQLite. Th
 Staging passes only when all applicable criteria are objectively demonstrated:
 
 - Render staging is separate from production, uses the free plan with no disk, and runs one SQLite-backed instance/worker.
-- `/health` confirms database connectivity; `/cicids2017/ready` is checked only when hosted-model readiness is separately approved.
+- `/health/live` confirms process liveness; `/health` confirms database connectivity; `/cicids2017/ready` is checked only when hosted-model readiness is separately approved.
 - Auth0 validates issuer, audience, signature, expiry, and permissions; unauthenticated and invalid-token requests fail safely.
 - Two authenticated users cannot read, modify, search, correlate, graph, retrieve through Copilot, export, or download reports/PDFs belonging to the other user.
 - Tenant data, reports, and in-memory state are explicitly disposable in free staging and may be lost after restart or redeployment; durable survival is not claimed.
@@ -101,7 +101,7 @@ Stop the execution and do not declare staging accepted if any of the following o
 - CORS accepts an unapproved origin, or Auth0 accepts an invalid issuer/audience/signature/expiry/permission.
 - A tenant can access another tenant’s records, graph, Copilot evidence, report, PDF, or response action.
 - SQLite requires the declared single-instance/single-worker topology; an unexpected paid resource, disk, multiple worker, or multiple instance is a failure of the free-demo configuration.
-- `/health` or `/cicids2017/ready` is misleading, exposes sensitive details, or reports readiness while required dependencies are unavailable.
+- `/health/live`, `/health`, or `/cicids2017/ready` is misleading, exposes sensitive details, or reports readiness while required dependencies are unavailable.
 - Any required smoke test or rollback validation fails.
 
 ## Production protection
