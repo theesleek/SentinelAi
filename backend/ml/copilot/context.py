@@ -66,6 +66,46 @@ PLATFORM_GUIDE = (
     },
 )
 
+INVESTIGATION_GUIDE = {
+    "modules": (
+        {
+            "module": "Alerts",
+            "steps": (
+                "Find and review suspicious activity.",
+                "Examine the alert title, severity, risk score, lifecycle status, and related evidence.",
+                "Identify the relevant user, account, device, or IP address.",
+            ),
+        },
+        {
+            "module": "Incidents",
+            "steps": (
+                "Create or review an incident involving the relevant alerts.",
+                "Organize related alerts and evidence in the incident.",
+                "Use the incident status, ownership, timeline, and audit history to record the investigation state.",
+            ),
+        },
+        {
+            "module": "Attack Graph",
+            "steps": (
+                "Investigate relationships between observed users, accounts, devices, and IP addresses.",
+                "Explore neighboring entities and supported paths.",
+                "Use graph findings to identify relationships worth examining further.",
+            ),
+        },
+    ),
+    "sequence": (
+        "Start with an alert.",
+        "Identify the relevant entity and supporting evidence.",
+        "Create or open an incident to organize the investigation.",
+        "Examine entity relationships in Attack Graph.",
+        "Record supported observations and recommendations in the incident workflow.",
+    ),
+    "guardrail": (
+        "These are suggested investigation steps only. Do not claim that an incident was created, "
+        "a response action was executed, or any live relationship was observed without supplied evidence."
+    ),
+}
+
 class ContextBuilder:
     """
     Bounded deterministic context retrieval.
@@ -91,27 +131,6 @@ class ContextBuilder:
         if current in {"hi", "hello", "hey", "good morning", "good afternoon", "good evening"}:
             return "GREETING"
 
-        platform_guide_patterns = (
-            r"\bguide me through\b.*\b(platform|modules|system|sentinelai)\b",
-            r"\bwalk me through\b.*\b(platform|modules|system|sentinelai)\b",
-            r"\bhow does\b.*\b(platform|sentinelai)\b.*\bwork\b",
-            r"\bhow do i use\b.*\b(platform|sentinelai)\b",
-            r"\bexplain\b.*\bsentinelai(?: x)?\b",
-            r"\bwhat is\b.*\bsentinelai(?: x)?\b",
-        )
-        if any(re.search(pattern, current) for pattern in platform_guide_patterns):
-            return "PLATFORM_GUIDE"
-
-        overview_phrases = [
-            "what is happening", "whats going on", "what is going on", "what s going on", "tell me about this system",
-            "give me an overview", "what s happening in security",
-            "summarize the current situation", "what should i investigate",
-            "what are the biggest risks", "show me the current threats",
-            "i want to know about this",
-        ]
-        if any(phrase in q for phrase in overview_phrases):
-            return "SECURITY_OVERVIEW"
-
         ids = self.extract_ids(combined, db_path=db_path)
         if ids["alerts"]:
             return "ALERT_QUERY"
@@ -126,6 +145,38 @@ class ContextBuilder:
         if ids["entities"]:
             return "ENTITY_QUERY"
 
+        platform_guide_patterns = (
+            r"\bguide me through\b.*\b(platform|modules|system|sentinelai)\b",
+            r"\bwalk me through\b.*\b(platform|modules|system|sentinelai)\b",
+            r"\bhow does\b.*\b(platform|sentinelai)\b.*\bwork\b",
+            r"\bhow do i use\b.*\b(platform|sentinelai)\b",
+            r"\bexplain\b.*\bsentinelai(?: x)?\b",
+            r"\bwhat is\b.*\bsentinelai(?: x)?\b",
+        )
+        if any(re.search(pattern, current) for pattern in platform_guide_patterns):
+            return "PLATFORM_GUIDE"
+
+        investigation_guide_patterns = (
+            r"\bhow do i investigate\b",
+            r"\bhow can i investigate\b",
+            r"\bwhat steps should i follow to investigate\b",
+            r"\bhow do .*investigate\b.*\b(alerts?|incidents?|attack graph)\b",
+            r"\bhow do .*\b(alerts?|incidents?|attack graph)\b.*\bwork together\b",
+            r"\bwalk me through\b.*\binvestigation workflow\b",
+        )
+        if any(re.search(pattern, current) for pattern in investigation_guide_patterns):
+            return "INVESTIGATION_GUIDE"
+
+        overview_phrases = [
+            "what is happening", "whats going on", "what is going on", "what s going on", "tell me about this system",
+            "give me an overview", "what s happening in security",
+            "summarize the current situation", "what should i investigate",
+            "what are the biggest risks", "show me the current threats",
+            "i want to know about this",
+        ]
+        if any(phrase in q for phrase in overview_phrases):
+            return "SECURITY_OVERVIEW"
+
         if re.search(r"\b(top|highest|highest risk|critical|biggest|most risky)\b", current) and re.search(
             r"\b(alert|alerts|risk|threat|threats)\b", current
         ):
@@ -139,7 +190,9 @@ class ContextBuilder:
         return "UNKNOWN"
     
     def extract_ids(self, query: str, db_path: Optional[str] = None) -> Dict[str, List[str]]:
-        alert_ids = sorted(set(re.findall(r"\bALT-[A-Z0-9]+\b", query.upper())))
+        alert_ids = sorted(
+            set(re.findall(r"\bALT-[A-Z0-9]+(?:-[A-Z0-9]+)*\b", query.upper()))
+        )
         incident_ids = sorted(set(re.findall(r"\bINC-[A-Z0-9]+\b", query.upper())))
         event_ids = sorted(
             set(match.lower() for match in re.findall(r"\b(?:evt|event)[-_][\w-]+\b", query, re.IGNORECASE))
@@ -291,6 +344,17 @@ class ContextBuilder:
                 "platform_documentation": list(PLATFORM_GUIDE),
                 "documentation_note": (
                     "Answer product-how-it-works questions only from this bounded built-in documentation."
+                ),
+                "evidence": [],
+                "sources": ["PlatformDocumentation"],
+            }
+        if intent == "INVESTIGATION_GUIDE":
+            return {
+                "intent": intent,
+                "context_type": "platform_documentation",
+                "investigation_workflow": self._bounded_value(INVESTIGATION_GUIDE),
+                "documentation_note": (
+                    "Answer procedural investigation questions only from this bounded workflow."
                 ),
                 "evidence": [],
                 "sources": ["PlatformDocumentation"],

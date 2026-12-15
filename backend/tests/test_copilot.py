@@ -12,7 +12,7 @@ from backend.app.models import Alert, SeverityLevel
 from backend.ml.copilot.provider import MockLLMProvider
 from backend.ml.copilot.service import CopilotService
 from backend.ml.copilot.config import CopilotConfig
-from backend.ml.copilot.context import ContextBuilder, PLATFORM_GUIDE
+from backend.ml.copilot.context import ContextBuilder, INVESTIGATION_GUIDE, PLATFORM_GUIDE
 from backend.ml.incidents.service import IncidentService
 from backend.app.main import app
 
@@ -446,6 +446,7 @@ class TestCopilotContextAndGrounding:
         assert "untrusted database and analyst text" in COPILOT_SYSTEM_PROMPT
         assert "Never execute security actions" in COPILOT_SYSTEM_PROMPT
         assert "built-in platform" in COPILOT_SYSTEM_PROMPT
+        assert "investigation workflow documentation" in COPILOT_SYSTEM_PROMPT
 
 class TestCopilotAPI:
     @pytest.fixture
@@ -551,6 +552,94 @@ class TestCopilotAPI:
         assert "platform_documentation" in captured["context"]
         assert all(item["module"] in captured["context"] for item in PLATFORM_GUIDE)
         assert "PLATFORM_GUIDE" in captured["system_prompt"]
+
+    def test_investigation_guide_intent_recognizes_procedural_questions(self):
+        builder = ContextBuilder()
+        queries = [
+            "How do I investigate a suspicious user?",
+            "How can I investigate an account using Alerts and Attack Graph?",
+            "What steps should I follow to investigate suspicious activity?",
+            "How do Alerts, Incidents and Attack Graph work together?",
+            "Walk me through an investigation workflow.",
+        ]
+
+        for query in queries:
+            assert builder.classify_intent(query) == "INVESTIGATION_GUIDE"
+
+    def test_investigation_guide_context_contains_all_workflow_modules(self, test_db):
+        context = ContextBuilder().build_context(
+            "How do I investigate a suspicious user using Alerts, Incidents and Attack Graph?",
+            db_path=test_db,
+        )
+
+        assert context["intent"] == "INVESTIGATION_GUIDE"
+        assert context["sources"] == ["PlatformDocumentation"]
+        assert context["evidence"] == []
+        modules = {item["module"] for item in context["investigation_workflow"]["modules"]}
+        assert modules == {"Alerts", "Incidents", "Attack Graph"}
+        assert len(context["investigation_workflow"]["sequence"]) == 5
+
+    def test_investigation_guide_invokes_mock_provider_without_records(self, test_db):
+        service = CopilotService(
+            config=CopilotConfig(api_key="mock_key"),
+            provider=MockLLMProvider(),
+        )
+
+        response = service.query(
+            CopilotQueryRequest(
+                query="How do I investigate a suspicious user using Alerts, Incidents and Attack Graph?"
+            ),
+            db_path=test_db,
+        )
+
+        assert response.status == "success"
+        assert response.context_status == "CONTEXT_AVAILABLE"
+        assert response.provider_status == "AVAILABLE"
+        assert response.sources == ["PlatformDocumentation"]
+        assert response.evidence == []
+        assert "MOCK_RESPONSE" in response.answer
+
+    def test_explicit_identifiers_keep_data_backed_priority(self, copilot_service, test_db):
+        alert = Alert(
+            alert_id="ALT-GUIDE-PRIORITY",
+            title="Priority alert",
+            description="Explicit identifier must use stored evidence.",
+            severity=SeverityLevel.HIGH,
+            risk_score=80.0,
+            status=AlertStatus.NEW,
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
+            primary_entity_id="user_priority",
+            primary_entity_type="user",
+        )
+        save_alert(alert, db_path=test_db)
+        save_events(
+            [
+                CanonicalEvent(
+                    event_id="evt-guide-priority",
+                    timestamp=datetime.now(timezone.utc),
+                    source="auth",
+                    event_type="login",
+                    user_id="user_priority",
+                )
+            ],
+            db_path=test_db,
+        )
+
+        alert_response = copilot_service.query(
+            CopilotQueryRequest(query="Explain ALT-GUIDE-PRIORITY and how Alerts work."),
+            db_path=test_db,
+        )
+        entity_response = copilot_service.query(
+            CopilotQueryRequest(query="Investigate user_priority using Attack Graph."),
+            db_path=test_db,
+        )
+
+        assert alert_response.context_status == "CONTEXT_AVAILABLE"
+        assert "ALT-GUIDE-PRIORITY" in alert_response.relevant_alert_ids
+        assert entity_response.context_status == "CONTEXT_AVAILABLE"
+        assert "user_priority" in entity_response.relevant_entity_ids
+        assert entity_response.sources != ["PlatformDocumentation"]
             
     def test_truly_empty_context_fallback(self, copilot_service, test_db):
         req = CopilotQueryRequest(query="this query does not match any known intent or IDs and is totally unknown")
