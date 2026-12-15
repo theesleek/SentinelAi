@@ -47,7 +47,7 @@ export const MainLayout = () => {
         <div className="hidden md:flex items-center gap-6">
           <div className="flex items-center gap-6 mr-4 text-sm font-medium text-foreground/70">
             <NavLink to="/about" className="flex items-center gap-1.5 hover:text-primary transition-colors"><Info className="w-4 h-4" /> About / Team</NavLink>
-            <a href="#" className="flex items-center gap-1.5 hover:text-primary transition-colors"><Target className="w-4 h-4" /> Our Mission</a>
+            <NavLink to="/about#mission" className="flex items-center gap-1.5 hover:text-primary transition-colors"><Target className="w-4 h-4" /> Our Mission</NavLink>
             <NavLink to="/contact" className="flex items-center gap-1.5 hover:text-primary transition-colors"><Mail className="w-4 h-4" /> Contact</NavLink>
           </div>
           {isAuthenticated ? (

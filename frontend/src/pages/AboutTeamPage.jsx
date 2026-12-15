@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect } from 'react';
+import { useLocation } from 'react-router-dom';
 import { siteConfig } from '../config/siteConfig';
 
 const objectives = [
@@ -107,15 +108,31 @@ const limitations = [
   'SQLite is the current database implementation; deployment persistence depends on persistent storage being configured.',
 ];
 
-const Section = ({ eyebrow, title, children, className = '' }) => (
-  <section className={`rounded-2xl border border-border/50 bg-surface/70 p-5 sm:p-7 ${className}`}>
+const Section = ({ eyebrow, title, children, className = '', id }) => (
+  <section id={id} className={`rounded-2xl border border-border/50 bg-surface/70 p-5 sm:p-7 ${className}`}>
     {eyebrow && <p className="mb-2 text-xs font-mono tracking-widest text-primary">{eyebrow}</p>}
     <h2 className="mb-4 text-xl font-bold text-foreground sm:text-2xl">{title}</h2>
     {children}
   </section>
 );
 
-export const AboutTeamPage = () => (
+export const AboutTeamPage = () => {
+  const location = useLocation();
+
+  useEffect(() => {
+    if (location.hash !== '#mission') return undefined;
+
+    const frame = window.requestAnimationFrame(() => {
+      document.getElementById('mission')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    });
+
+    return () => window.cancelAnimationFrame(frame);
+  }, [location.hash]);
+
+  return (
   <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 py-8 sm:py-12">
     <section className="rounded-2xl border border-primary/20 bg-gradient-to-br from-primary/10 via-surface/80 to-surface/60 p-6 sm:p-9">
       <p className="mb-2 text-xs font-mono tracking-widest text-primary">ABOUT PROJECT</p>
@@ -158,7 +175,7 @@ export const AboutTeamPage = () => (
         </ul>
       </Section>
 
-      <Section eyebrow="C / PROJECT OBJECTIVES" title="What the platform brings together">
+      <Section id="mission" eyebrow="C / PROJECT OBJECTIVES" title="What the platform brings together">
         <ul className="grid gap-3 sm:grid-cols-2">
           {objectives.map((objective) => (
             <li key={objective} className="rounded-lg border border-border/50 bg-background/40 p-3 text-sm text-foreground/75">
@@ -265,4 +282,5 @@ export const AboutTeamPage = () => (
       </ul>
     </Section>
   </div>
-);
+  );
+};
