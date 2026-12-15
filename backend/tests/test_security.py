@@ -432,6 +432,7 @@ def test_security_headers_are_present_on_api_responses(auth_client):
     assert response.headers["permissions-policy"] == (
         "camera=(), microphone=(), geolocation=()"
     )
+    assert response.headers["strict-transport-security"] == "max-age=31536000"
 
 
 def test_copilot_rate_limiter_removes_expired_subject_entries(monkeypatch):

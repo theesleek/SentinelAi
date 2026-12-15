@@ -250,8 +250,8 @@ class MaxRequestBodySizeMiddleware:
             return message
 
         async def guarded_send(message):
-            # A downstream parser may raise after receiving http.disconnect.
-            # Suppress its follow-up response because the 413 is already sent.
+            # The downstream parser may reject the deliberately truncated body.
+            # Suppress any follow-up response because the 413 is already sent.
             if not oversized:
                 await send(message)
 
@@ -292,6 +292,7 @@ class SecurityHeadersMiddleware:
         (b"x-frame-options", b"DENY"),
         (b"referrer-policy", b"strict-origin-when-cross-origin"),
         (b"permissions-policy", b"camera=(), microphone=(), geolocation=()"),
+        (b"strict-transport-security", b"max-age=31536000"),
     )
 
     def __init__(self, app):
