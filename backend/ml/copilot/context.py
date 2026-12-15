@@ -19,6 +19,53 @@ MAX_EVENTS = 12
 MAX_EVIDENCE = 32
 MAX_FIELD_LENGTH = 1200
 
+PLATFORM_GUIDE = (
+    {
+        "module": "Home",
+        "description": "The landing view introduces SentinelAI X and provides the entry point to the authenticated security workspace.",
+    },
+    {
+        "module": "Command Center",
+        "description": "The operational overview brings together current event, alert, incident, risk, and investigation signals for triage.",
+    },
+    {
+        "module": "Data Ingestion",
+        "description": "Data Ingestion accepts supported event files, normalizes records into the platform event model, and stores them for authorized tenant-scoped workflows.",
+    },
+    {
+        "module": "Detection",
+        "description": "Detection runs the configured detection services over stored events and exposes model results for investigation; it does not itself execute response actions.",
+    },
+    {
+        "module": "Behavioral Analytics",
+        "description": "Behavioral Analytics evaluates entity activity and behavioral deviations using the available event history.",
+    },
+    {
+        "module": "Risk",
+        "description": "Risk combines available detection and behavioral signals into bounded risk assessments for entities and events.",
+    },
+    {
+        "module": "Alerts",
+        "description": "Alerts presents suspicious activity, severity, risk, lifecycle state, and related evidence for analyst review and correlation.",
+    },
+    {
+        "module": "Incidents",
+        "description": "Incidents organizes alerts and evidence into cases with status, ownership, timeline, and audit history.",
+    },
+    {
+        "module": "Attack Graph",
+        "description": "Attack Graph visualizes relationships among observed users, accounts, devices, and IP addresses and supports neighborhood and path investigation.",
+    },
+    {
+        "module": "Copilot",
+        "description": "Copilot answers analyst questions using bounded retrieved security evidence or this built-in platform documentation; it provides recommendations only and does not execute security actions.",
+    },
+    {
+        "module": "Reports",
+        "description": "Reports packages authorized incident findings, timelines, analysis, and response context into structured reports and downloadable PDFs.",
+    },
+)
+
 class ContextBuilder:
     """
     Bounded deterministic context retrieval.
@@ -43,6 +90,17 @@ class ContextBuilder:
         current = re.sub(r"[\s\-_]+", " ", query.lower().replace("'", "").strip())
         if current in {"hi", "hello", "hey", "good morning", "good afternoon", "good evening"}:
             return "GREETING"
+
+        platform_guide_patterns = (
+            r"\bguide me through\b.*\b(platform|modules|system|sentinelai)\b",
+            r"\bwalk me through\b.*\b(platform|modules|system|sentinelai)\b",
+            r"\bhow does\b.*\b(platform|sentinelai)\b.*\bwork\b",
+            r"\bhow do i use\b.*\b(platform|sentinelai)\b",
+            r"\bexplain\b.*\bsentinelai(?: x)?\b",
+            r"\bwhat is\b.*\bsentinelai(?: x)?\b",
+        )
+        if any(re.search(pattern, current) for pattern in platform_guide_patterns):
+            return "PLATFORM_GUIDE"
 
         overview_phrases = [
             "what is happening", "whats going on", "what is going on", "what s going on", "tell me about this system",
@@ -226,6 +284,17 @@ class ContextBuilder:
         intent = self.classify_intent(query, history=history, db_path=db_path)
         if intent == "GREETING":
             return {"intent": "GREETING"}
+        if intent == "PLATFORM_GUIDE":
+            return {
+                "intent": intent,
+                "context_type": "platform_documentation",
+                "platform_documentation": list(PLATFORM_GUIDE),
+                "documentation_note": (
+                    "Answer product-how-it-works questions only from this bounded built-in documentation."
+                ),
+                "evidence": [],
+                "sources": ["PlatformDocumentation"],
+            }
 
         history_text = [
             str(item.get("content", ""))

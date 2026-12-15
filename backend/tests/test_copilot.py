@@ -12,6 +12,7 @@ from backend.app.models import Alert, SeverityLevel
 from backend.ml.copilot.provider import MockLLMProvider
 from backend.ml.copilot.service import CopilotService
 from backend.ml.copilot.config import CopilotConfig
+from backend.ml.copilot.context import ContextBuilder, PLATFORM_GUIDE
 from backend.ml.incidents.service import IncidentService
 from backend.app.main import app
 
@@ -444,6 +445,7 @@ class TestCopilotContextAndGrounding:
 
         assert "untrusted database and analyst text" in COPILOT_SYSTEM_PROMPT
         assert "Never execute security actions" in COPILOT_SYSTEM_PROMPT
+        assert "built-in platform" in COPILOT_SYSTEM_PROMPT
 
 class TestCopilotAPI:
     @pytest.fixture
@@ -510,6 +512,45 @@ class TestCopilotAPI:
             req = CopilotQueryRequest(query=phrase)
             resp = copilot_service.query(req, db_path=test_db)
             assert resp.context_status == "CONTEXT_AVAILABLE"
+
+    def test_platform_guide_intent_recognizes_product_questions(self):
+        builder = ContextBuilder()
+        queries = [
+            "Guide me through the working of this platform.",
+            "Explain SentinelAI X.",
+            "How does this platform work?",
+            "Walk me through the modules.",
+        ]
+
+        for query in queries:
+            assert builder.classify_intent(query) == "PLATFORM_GUIDE"
+
+    def test_platform_guide_uses_bounded_docs_without_security_records(self, test_db):
+        captured = {}
+
+        class CapturingMockProvider(MockLLMProvider):
+            def generate_response(self, system_prompt, context_str, user_query):
+                captured["system_prompt"] = system_prompt
+                captured["context"] = context_str
+                return super().generate_response(system_prompt, context_str, user_query)
+
+        service = CopilotService(
+            config=CopilotConfig(api_key="mock_key"),
+            provider=CapturingMockProvider(),
+        )
+        response = service.query(
+            CopilotQueryRequest(query="How does this platform work?"),
+            db_path=test_db,
+        )
+
+        assert response.status == "success"
+        assert response.context_status == "CONTEXT_AVAILABLE"
+        assert response.provider_status == "AVAILABLE"
+        assert response.sources == ["PlatformDocumentation"]
+        assert response.evidence == []
+        assert "platform_documentation" in captured["context"]
+        assert all(item["module"] in captured["context"] for item in PLATFORM_GUIDE)
+        assert "PLATFORM_GUIDE" in captured["system_prompt"]
             
     def test_truly_empty_context_fallback(self, copilot_service, test_db):
         req = CopilotQueryRequest(query="this query does not match any known intent or IDs and is totally unknown")
